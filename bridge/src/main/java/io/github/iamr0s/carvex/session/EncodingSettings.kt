@@ -9,11 +9,13 @@ data class EncodingSettings(
     val keyframeSeconds: Int? = null,
     val playbackCodec: Codec? = null,
     val avc: AvcOptions = AvcOptions.automatic,
+    val playbackSampleRate: Int? = null,
 ) {
     companion object {
         val bitrates = listOf(2, 4, 8, 12, 16, 24)
         val frameRates = listOf(24, 30, 60)
         val keyframeIntervals = listOf(1, 2, 3)
+        val playbackSampleRates = listOf(44_100, 48_000)
     }
 
     fun startingBitrate(automatic: Int, ceiling: Int?): Int {

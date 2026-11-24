@@ -19,6 +19,7 @@ internal class EncodingPrefs(context: Context) {
             Codec.entries.find { it.name == codec },
             AvcOptions(preset("avc_profile", AvcOptions.profiles.keys), preset("avc_level", AvcOptions.levels.keys),
                 preset("avc_bitrate_mode", AvcOptions.modes.keys)),
+            playbackSampleRate = preset("playback_sample_rate_hz", EncodingSettings.playbackSampleRates),
         )
     }
 
@@ -28,6 +29,7 @@ internal class EncodingPrefs(context: Context) {
             putInt("fps_cap", value.fpsCap ?: 0)
             putInt("keyframe_seconds", value.keyframeSeconds ?: 0)
             putString("playback_codec", value.playbackCodec?.name)
+            putInt("playback_sample_rate_hz", value.playbackSampleRate ?: -1)
             putInt("avc_profile", value.avc.profile ?: -1)
             putInt("avc_level", value.avc.level ?: -1)
             putInt("avc_bitrate_mode", value.avc.mode ?: -1)

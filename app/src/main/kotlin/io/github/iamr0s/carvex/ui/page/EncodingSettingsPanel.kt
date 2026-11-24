@@ -18,6 +18,7 @@ import io.github.iamr0s.carvex.session.AvcOptions
 import io.github.iamr0s.carvex.session.EncodingSettings
 import io.github.iamr0s.carvex.ui.component.Panel
 import io.github.iamr0s.carvex.ui.component.SectionLabel
+import java.text.NumberFormat
 
 @Composable
 internal fun EncodingSettingsPanel() {
@@ -52,6 +53,10 @@ internal fun EncodingSettingsPanel() {
                     Codec.PCM16 -> "PCM16"
                 }
             }) { save(settings.copy(playbackCodec = it)) }
+        EncodingChoice(stringResource(R.string.encoding_audio_sample_rate), settings.playbackSampleRate,
+            EncodingSettings.playbackSampleRates, { "${NumberFormat.getNumberInstance().format(it / 1000.0)} kHz" }) {
+            save(settings.copy(playbackSampleRate = it))
+        }
         Text(stringResource(R.string.encoding_note), Modifier.padding(start=16.dp,end=16.dp,bottom=12.dp),
             style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)
     }

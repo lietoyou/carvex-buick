@@ -110,7 +110,8 @@ object CarPlayAudioPlan {
      * merely having an output encoder is insufficient for duplex SETUP. */
     fun selectPlayback(entries:List<AudioCapabilities.Entry>,category:Int,source:PcmFormat,
         requireDuplex:Boolean=false,supportsCapture:(Format)->Boolean={true},
-        excludedRoutes:Set<Route> = emptySet(),preferredCodec:Codec?=null,supportsEncoded:(Format)->Boolean):Selection? {
+        excludedRoutes:Set<Route> = emptySet(),preferredCodec:Codec?=null,preferredRate:Int?=null,
+        supportsEncoded:(Format)->Boolean):Selection? {
         val choices=when(category){
             1->listOf(media,mediaLowLatency)
             2->listOf(alert,alternate)
@@ -124,14 +125,14 @@ object CarPlayAudioPlan {
             // whether that candidate survives. Device-specific isolation belongs in an
             // explicit compatibility policy, not in the protocol selector.
             fun inputSupported(format:Format)=!requireDuplex||(duplexSupported(entries,route,format)&&supportsCapture(format))
-            fun pcm()=pcmCompatibility(entries,route,source)?.takeIf(::inputSupported)
-            if(preferredCodec==Codec.PCM16)pcm()?.let{return Selection(route,it)}
-            val candidates=playbackCandidates(entries,route,source)
-            // Stable partition within this route; never trade a route for a preferred codec.
-            val ordered=if(preferredCodec==null||preferredCodec==Codec.PCM16)candidates
-                else candidates.sortedBy{if(it.codec==preferredCodec)0 else 1}
-            val format=ordered.firstOrNull{inputSupported(it)&&supportsEncoded(it)}
-                ?:if(preferredCodec==Codec.PCM16)null else pcm()
+            val pcm=if(preferredRate==null)listOfNotNull(pcmCompatibility(entries,route,source))
+                else pcmCompatibilityCandidates(entries,route,source)
+            val candidates=playbackCandidates(entries,route,source)+pcm
+            // Stay on this route. Stable sorting keeps the automatic order for ties.
+            val ordered=if(preferredCodec==null&&preferredRate==null)candidates else candidates.sortedWith(
+                compareBy<Format>({preferredCodec!=null&&it.codec!=preferredCodec},
+                    {preferredRate!=null&&it.rate!=preferredRate}))
+            val format=ordered.firstOrNull{inputSupported(it)&&(it.codec==Codec.PCM16||supportsEncoded(it))}
             if(format!=null)return Selection(route,format)
         }
         return null
@@ -140,10 +141,11 @@ object CarPlayAudioPlan {
         route.type==100&&format in playbackFormats(entries,route)&&format in advertised(entries,route,capture=true)
     /** Existing local prewarm policy (3,2,1), retained for this field/format repair.
      * It is not a firmware guarantee of stream ordering or same-type concurrency. */
-    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,preferredCodec:Codec?=null,
+    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,preferredCodec:Codec?=null,preferredRate:Int?=null,
         supportsEncoded:(Format)->Boolean):List<Selection> =
         listOf(3,2,1).mapNotNull{category->
-            selectPlayback(entries,category,source,requireDuplex=category==3,preferredCodec=preferredCodec,supportsEncoded=supportsEncoded)
+            selectPlayback(entries,category,source,requireDuplex=category==3,preferredCodec=preferredCodec,
+                preferredRate=preferredRate,supportsEncoded=supportsEncoded)
         }.distinctBy{it.route.type to it.route.purpose}
     /** 麦克风（车机采集方向）的候选序。
      *
@@ -191,6 +193,8 @@ object CarPlayAudioPlan {
             .sortedWith(compareBy<Format>({-it.rate},{-it.channels}))
     /** Explicit recovered PCM compatibility path, not the standard wireless codec policy. */
     fun pcmCompatibility(entries:List<AudioCapabilities.Entry>,route:Route,source:PcmFormat):Format? =
+        pcmCompatibilityCandidates(entries,route,source).firstOrNull()
+    private fun pcmCompatibilityCandidates(entries:List<AudioCapabilities.Entry>,route:Route,source:PcmFormat):List<Format> =
         playbackFormats(entries,route).filter{it.codec==Codec.PCM16&&wireSupported(route,it)}
-            .sortedWith(compareBy<Format>({if(it.rate==source.rate)0 else 1},{if(it.channels==source.channels)0 else 1},{-it.rate})).firstOrNull()
+            .sortedWith(compareBy<Format>({if(it.rate==source.rate)0 else 1},{if(it.channels==source.channels)0 else 1},{-it.rate}))
 }

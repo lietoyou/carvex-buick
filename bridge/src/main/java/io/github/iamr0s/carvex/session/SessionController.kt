@@ -711,7 +711,8 @@ class SessionController(
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
                 {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted&&
                     link.linkEpoch==sourceBinding.epoch&&link.generation==sourceBinding.generation},
-                controlPublication=networkReady.publication,playbackCodec=encoding.playbackCodec)
+                controlPublication=networkReady.publication,playbackCodec=encoding.playbackCodec,
+                playbackSampleRate=encoding.playbackSampleRate)
             activeAir=air
             // Publication precedes this check: disconnect either captures this
             // AirSession, or prevents its preparation after an earlier null snapshot.
