@@ -2,7 +2,9 @@
 
 **BOX OFF Xiaomi port**: based on upstream `aa7b750` and the `8.1.1-carplay.C+modes3` reference APK
 (SHA-256 `f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`). Building does not require the original APK.
-Manual Xiaomi connections bind CarWith and hand it a Surface directly. Settings provide an optional, configurable
+On Xiaomi, both manual and host starts hand the Surface to CarWith as soon as the receiver video channel is ready.
+There is no local splash or desktop fallback, with or without the canvas. A first frame written to the channel
+does not confirm that the receiver displayed it. Settings provide an optional, configurable
 3082×814 canvas, a 2400×720 input at (340,94) from the top left, and wallpaper selection effective on reconnect.
 Unsupported encoder dimensions fall back to negotiated full screen. Touch mapping follows the active layout.
 The optional canvas requests `viewAreas`; border touches are excluded. PCM categories 1/3 share playback while 2 remains independent.
@@ -103,7 +105,7 @@ This repository can also live inside the larger research workspace at
 - Structured bridge logs with copy and export.
 - Shizuku-assisted read of the phone Bluetooth MAC address, used by the identity
   handshake when the system does not expose it.
-- Local mirror pages (connection splash and no-host screen).
+- Local mirror pages (connection splash and no-host screen) on non-Xiaomi builds.
 - Light/dark/system theme and a permission onboarding flow.
 
 ## Connection methods and current limits

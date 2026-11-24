@@ -13,6 +13,7 @@ import io.github.iamr0s.carvex.host.mixing.service.MixingServiceSession
 import io.github.iamr0s.carvex.host.mixing.service.MixingSessionStatus
 import io.github.iamr0s.carvex.hostregistry.HostRegistry
 import io.github.iamr0s.carvex.session.CastSession
+import io.github.iamr0s.carvex.session.LocalVideoContentFactory
 import io.github.iamr0s.carvex.session.SessionController
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.Stage
@@ -23,11 +24,15 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 
+internal val MixingBrand.localVideoSource: LocalVideoContentFactory?
+    get() = if (id == "xiaomi") null else LocalVideoDisplay
+
 /** Composition root: adapts app facilities to the independent CarLife service contract. */
 internal class AppMixingServiceDelegate(private val service: Service) : MixingServiceDelegate {
     override val brand = MixingBrand.forFlavor(BuildConfig.FLAVOR)
+    private val localVideo = brand.localVideoSource
 
-    private val controller: CastSession = SessionController(service, LocalVideoDisplay, { context, events ->
+    private val controller: CastSession = SessionController(service, localVideo, { context, events ->
         // A flavor always selects its own host, including when that host cannot be bound.
         val plugin = HostRegistry.byId(brand.pluginId)
             ?: error("No host plugin registered for flavor ${brand.id}")
@@ -50,7 +55,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
                     log("entry", "Shizuku read local Bluetooth MAC: $mac")
                 }
             }
-            controller.start(fromHost || brand.id=="xiaomi")
+            controller.start(fromHost || localVideo == null)
         }
 
         override suspend fun disconnect() = controller.disconnect()

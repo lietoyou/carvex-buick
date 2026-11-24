@@ -27,6 +27,12 @@ private const val SPLASH_MILLIS=6_000L
 
 private const val MIN_BITRATE=1_000_000
 
+internal fun SessionState.enterPhase(next:Stage):SessionState {
+    // Audio SETUP can follow or overlap the first picture; it does not restart video.
+    if(next==Stage.SETUP && (stage==Stage.WAIT_FRAME || stage==Stage.STREAMING))return this
+    return copy(stage=next,detail=next.title,error=null)
+}
+
 /** 按像素率估算码率：约 0.13 bit/像素/帧，最低 1 Mbps。
  *  例：1080p30≈8.1 Mbps、720p30≈3.6 Mbps、1080p60≈16.2 Mbps。 */
 private fun nominalBitrate(width:Int,height:Int,fps:Int):Int {
@@ -128,6 +134,7 @@ class SessionController(
         val sessionScope=CoroutineScope(currentCoroutineContext())
         val ended=AtomicBoolean(false)
         val phoneMic=preferPhoneMic()
+        val hostOnlyVideo=fromHost && localContent==null
         val requestedViewport=if(fromHost)castViewport?.invoke() else null
         val voiceToggle=r.own(VoiceButtonToggle())
         val receiverAudio=AtomicReference<List<AudioCapabilities.Entry>>(emptyList())
@@ -157,7 +164,7 @@ class SessionController(
         },1000,1000,TimeUnit.MILLISECONDS)
         fun failure(t:Throwable){if(attemptJob.isActive&&!ended.get()&&failed.complete(t)){BridgeStore.log(id,"channel failure "+t.javaClass.simpleName+" "+(t.message?:"no message"));if(false)t.stackTrace.take(4).forEach{BridgeStore.log(id,"${"channel origin "}${it}")};cleanup.close()}}
         suspend fun <T> phase(stage:Stage,millis:Long,block:suspend()->T):T {
-            BridgeStore.update(id){it.copy(stage=stage,detail=stage.title,error=null)}
+            BridgeStore.update(id){it.enterPhase(stage)}
             BridgeStore.log(id,"stage "+stage.name)
             BridgeStore.log(id,ProtocolTrace.event(stage.name,"session","local","stage","start"))
             val timeout=timer.schedule({failure(java.net.SocketTimeoutException(stage.name+" deadline"))},millis,TimeUnit.MILLISECONDS)
@@ -774,10 +781,14 @@ class SessionController(
                 BridgeStore.log(id,"Video bitrate="+bitrate+" candidates="+candidates+
                     " (hostHint="+hostHint+" normalized="+normalizedHint+" nominal="+nominal+
                     " hintPixels="+hintPixels+" actualPixels="+actualPixels+" codecCeiling="+videoCeiling+")")
+                val firstFrameDetail=if(hostOnlyVideo)"宿主首帧已写入车机视频通道，显示待车机确认" else "首个视频帧已写入通道；车机画面、触摸和持续运行尚待实机确认"
                 fun makeEncoder(rate:Int)=VideoEncoder(hostWidth,hostHeight,rate,bitrate,format,r,{b,config,pts->air.send(b,config,pts)},{n->
                     val count=frames.incrementAndGet();bytes.addAndGet(n.toLong())
-                    if(count==1L&&!ended.get())BridgeStore.update(id){
-                        if(it.stage==Stage.WAIT_FRAME)it.copy(stage=Stage.STREAMING,frames=count,bytes=bytes.get(),detail="首个视频帧已写入通道；车机画面、触摸和持续运行尚待实机确认") else it
+                    if(count==1L&&!ended.get()){
+                        if(hostOnlyVideo)BridgeStore.log(id,firstFrameDetail)
+                        BridgeStore.update(id){
+                            if(it.stage==Stage.WAIT_FRAME)it.copy(stage=Stage.STREAMING,frames=count,bytes=bytes.get(),detail=firstFrameDetail) else it
+                        }
                     }
                 },::failure,{name,value->when(name){
                     "encoded"->encoded.addAndGet(value)
@@ -809,16 +820,8 @@ class SessionController(
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
                 BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate)}
                 v.start()
-                // Observation only, once per session: ask the host what it offers and record the replies.
-                // Neither answer changes local behaviour yet - they are here to be read off a real car.
-                sessionScope.launch{
-                    val opengl=h.invoke("use_carlife_opengl")
-                    BridgeStore.log(id,"Host opengl reply keys="+(opengl?.keySet()?.sorted()?.joinToString(",")?:"null"))
-                    val device=h.invoke("carlife_request_device_id")
-                    device?.getString("device_id")?.let{BridgeStore.log(id,"Host device_id="+BridgeStore.redact(it))}
-                }
-                // The app owns the surface first: splash, then either the host or our own page.
-                val local=if(castViewport!=null && fromHost)null else openLocalVideoContent(id,v.surface,hostWidth,hostHeight,fps)
+                // Only variants with a local producer can put a splash on the encoder surface.
+                val local=openLocalVideoContent(id,v.surface,hostWidth,hostHeight,fps)
                 if(local!=null){
                     local.show(LocalVideoPhase.SPLASH)
                     BridgeStore.log(id,"${"Splash page shown for "}${SPLASH_MILLIS}${"ms; hostExpected="}${fromHost}")
@@ -855,8 +858,15 @@ class SessionController(
                 // Publish the terminal state for that early frame here; later frames are handled
                 // by the callback above while WAIT_FRAME is visible.
                 BridgeStore.update(id){state ->
-                    if(frames.get()==0L)state.copy(stage=Stage.WAIT_FRAME,detail="编码器已就绪，等待首个视频帧写入通道")
-                    else state.copy(stage=Stage.STREAMING,detail="首个视频帧已写入通道；车机画面、触摸和持续运行尚待实机确认")
+                    if(frames.get()==0L)state.copy(stage=Stage.WAIT_FRAME,detail=if(hostOnlyVideo)"车机视频通道已就绪，等待宿主首帧" else "编码器已就绪，等待首个视频帧写入通道")
+                    else state.copy(stage=Stage.STREAMING,detail=firstFrameDetail)
+                }
+                // Optional diagnostics must not compete with initial surface delivery.
+                sessionScope.launch{
+                    val opengl=h.invoke("use_carlife_opengl")
+                    BridgeStore.log(id,"Host opengl reply keys="+(opengl?.keySet()?.sorted()?.joinToString(",")?:"null"))
+                    val device=h.invoke("carlife_request_device_id")
+                    device?.getString("device_id")?.let{BridgeStore.log(id,"Host device_id="+BridgeStore.redact(it))}
                 }
                 val encoderLock=Mutex()
                 applyBitrate={requested->

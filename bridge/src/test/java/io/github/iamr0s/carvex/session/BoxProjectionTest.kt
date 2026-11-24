@@ -1,10 +1,19 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.carplay.core.TouchSample
+import io.github.iamr0s.carvex.sessioncore.SessionState
+import io.github.iamr0s.carvex.sessioncore.Stage
 import org.junit.Assert.*
 import org.junit.Test
 
 class BoxProjectionTest {
+    @Test fun audioSetupCannotHideTheWaitForHostOrItsFirstPicture(){
+        for(stage in listOf(Stage.WAIT_FRAME,Stage.STREAMING)){
+            val video=SessionState(stage=stage,detail="video progress")
+            assertSame(video,video.enterPhase(Stage.SETUP))
+        }
+        assertEquals(Stage.SETUP,SessionState(stage=Stage.PAIR).enterPhase(Stage.SETUP).stage)
+    }
     @Test fun templateTouchInvertsViewportAndRejectsMargins(){
         val v=CastViewport()
         assertEquals(0,v.bottom)
