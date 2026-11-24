@@ -529,6 +529,7 @@ class SessionController(
                 }
             }
         })
+        var handingOffSurface=false
         try{
             if(fromHost){
                 phase(Stage.HOST,12000){
@@ -863,8 +864,13 @@ class SessionController(
                     // The host renders into whatever surface it is handed and never repaints on its own,
                     // so it renders into the encoder's front surface: that is the only way a still host
                     // picture gets back into the encoder.
-                    BridgeStore.log(id,if(o.frontSurface||viewport!=null)"CarWith host owns the frame source; still pictures are resent via the encoder front surface" else "CarWith host owns the frame source; front surface disabled, so no P frames while still (latency first)")
-                    h.surface(v.surface,viewport?.inputWidth?:hostWidth,viewport?.inputHeight?:hostHeight,o.dpi)
+                    val inputWidth=viewport?.inputWidth?:hostWidth
+                    val inputHeight=viewport?.inputHeight?:hostHeight
+                    handingOffSurface=true
+                    BridgeStore.log(id,"Host Surface handoff begin: input=${inputWidth}x${inputHeight} dpi=${o.dpi} valid=${v.surface.isValid}")
+                    h.surface(v.surface,inputWidth,inputHeight,o.dpi)
+                    handingOffSurface=false
+                    BridgeStore.log(id,"Host Surface handoff returned; not a first-frame acknowledgment")
                     if(viewport!=null)BridgeStore.log(id,"Cast viewport applied: $viewport")
                 }
                 // Both paths own the encoder surface at this point, so both must advance the stage;
@@ -991,6 +997,11 @@ class SessionController(
             // a false session failure.
             val firstFrameDeadline=video.get()?.let{timer.schedule({if(frames.get()==0L)failure(java.net.SocketTimeoutException("No video frame written"))},15000,TimeUnit.MILLISECONDS)}
             try{throw failed.await()}finally{firstFrameDeadline?.cancel(false)}
+        } catch(t:Throwable) {
+            val where=if(handingOffSurface)"host-surface" else BridgeStore.state.value.stage.name
+            val outcome=if(t is CancellationException)"cancelled" else "failed"
+            BridgeStore.log(id,"Attempt $outcome before cleanup at $where: "+t.stackTraceToString().take(1500))
+            throw t
         } finally {
             ended.set(true);voiceToggle.close();startAudio.set(null);startSpeech.set(null);audioDemand.close();metrics.cancel(false);applyDynamicFps=null;applyBitrate=null;sendKey=null;carPlayAudioTestJob?.cancel();carPlayAudioTestJob=null;carWithAudioProbeJob?.cancel();carWithAudioProbeJob=null
             cleanup.close()
@@ -1128,5 +1139,8 @@ class SessionController(
         require(value>0)
         applyBitrate?.invoke(value)?:BridgeStore.log(BridgeStore.state.value.id,"Bitrate saved for next connection")
     }
-    override fun close(){applyBitrate=null;applyDynamicFps=null;carPlayAudioTestJob?.cancel();carWithAudioProbeJob?.cancel();job?.cancel();termination?.forceClose();activeAir=null;audioBridge=null;scope.cancel();timer.shutdownNow()}
+    override fun close(){
+        if(job?.isActive==true)BridgeStore.log(BridgeStore.state.value.id,"Controller close requested while session active; cancelling before forced cleanup")
+        applyBitrate=null;applyDynamicFps=null;carPlayAudioTestJob?.cancel();carWithAudioProbeJob?.cancel();job?.cancel();termination?.forceClose();activeAir=null;audioBridge=null;scope.cancel();timer.shutdownNow()
+    }
 }

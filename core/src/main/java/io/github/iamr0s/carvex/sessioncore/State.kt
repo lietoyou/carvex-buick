@@ -1,5 +1,8 @@
 package io.github.iamr0s.carvex.sessioncore
+import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.Context
+import android.os.Build
 import android.util.Base64
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
@@ -268,6 +271,28 @@ object BridgeStore {
             "Device: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" · Android "+android.os.Build.VERSION.RELEASE+" (API "+android.os.Build.VERSION.SDK_INT+")\n"+
             "Target: "+o.target+" · phoneMac "+redact(o.phoneMac)+" · listen="+o.listen+" · experiment="+o.experiment+" · bindNetwork="+o.bindNetwork+"\n"
     }.getOrElse{"Version: unavailable\n"}
+    private fun recentProcessExits():String {
+        if(!::context.isInitialized||Build.VERSION.SDK_INT<30)return ""
+        return try {
+            val manager=requireNotNull(context.getSystemService(ActivityManager::class.java))
+            val exits=manager.getHistoricalProcessExitReasons(context.packageName,0,8)
+                .filter{it.processName==context.applicationInfo.processName}.take(4)
+            if(exits.isEmpty())"Recent app process exits: none reported\n"
+            else exits.joinToString("\n",postfix="\n"){exit->
+                val reason=when(exit.reason){
+                    ApplicationExitInfo.REASON_CRASH->"crash"
+                    ApplicationExitInfo.REASON_CRASH_NATIVE->"native-crash"
+                    ApplicationExitInfo.REASON_ANR->"ANR"
+                    ApplicationExitInfo.REASON_SIGNALED->"signal"
+                    ApplicationExitInfo.REASON_EXIT_SELF->"self-exit"
+                    ApplicationExitInfo.REASON_LOW_MEMORY->"low-memory"
+                    ApplicationExitInfo.REASON_USER_REQUESTED->"user-requested"
+                    else->"other"
+                }
+                "Recent app process exit: ${Instant.ofEpochMilli(exit.timestamp)} reason=$reason(${exit.reason}) status=${exit.status}"
+            }
+        } catch(_:Exception){"Recent app process exits: unavailable\n"}
+    }
     private data class LogSnapshot(val generation:Long,val session:SessionState,
         val evidence:List<String>,val recent:List<String>)
     private fun logSnapshot()=synchronized(this){
@@ -289,6 +314,7 @@ object BridgeStore {
         val lines=DiagnosticLogText.merge(snapshot.generation,disk.first,disk.second,snapshot.evidence,snapshot.recent)
         return "CarVeX diagnostics\n"+
                 environment()+
+                recentProcessExits()+
                 "Authentication: experimental signature integrity; Apple root chain unverified\n"+
                 "Audio: HomeKit codec/transport implementation; audible acceptance requires device verification\n"+
                 "Session=${current.id} audioStatus=${current.audioStatus}\n"+

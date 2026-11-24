@@ -57,7 +57,8 @@ class VendorCastHost(
     private val ready = CompletableDeferred<ICarLifeCastManager>()
     @Volatile private var remote: ICarLifeCastManager? = null
     @Volatile private var bound = false
-    @Volatile private var closed = false
+    private val cast = CastRequestLifetime()
+    private val closed get() = cast.closed
     @Volatile private var touch: IRemoteTouchListener? = null
     @Volatile private var key: IRemoteKeyListener? = null
     private class MicrophoneBinding(val listener: IRemoteAudioListener)
@@ -229,9 +230,14 @@ class VendorCastHost(
     }
 
     override suspend fun surface(surface: Surface, width: Int, height: Int, dpi: Int) = withContext(Dispatchers.IO) {
-        check(!closed && surface.isValid)
+        check(!closed) { "${config.displayName} host is closed" }
+        check(surface.isValid) { "Invalid input Surface at cast handoff" }
         check(bound) { "${config.displayName} host is not bound" }
-        ready.await().prepareCast(CastConfig(width, height, dpi, surface))
+        val manager = ready.await()
+        val request = CastConfig(width, height, dpi, surface)
+        cast.prepare(stopCast = { runCatching { manager.stopCast() } }) {
+            manager.prepareCast(request)
+        }
     }
 
     /** Preserve the existing PCM route. This bridge does not negotiate Bluetooth routing. */
@@ -286,9 +292,7 @@ class VendorCastHost(
     override fun key(event: KeyEvent): Boolean = if (closed) false else key?.onKeyEvent(event) ?: false
 
     override fun close() {
-        if (closed) return
-        closed = true
-        runCatching { remote?.stopCast() }
+        if (!cast.close()) return
         runCatching { remote?.asBinder()?.unlinkToDeath(death, 0) }
         remote = null
         touch = null
