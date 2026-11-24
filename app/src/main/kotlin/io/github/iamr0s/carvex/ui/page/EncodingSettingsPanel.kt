@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import io.github.iamr0s.carvex.EncodingPrefs
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.Codec
+import io.github.iamr0s.carvex.session.AvcOptions
 import io.github.iamr0s.carvex.session.EncodingSettings
 import io.github.iamr0s.carvex.ui.component.Panel
 import io.github.iamr0s.carvex.ui.component.SectionLabel
@@ -26,8 +27,15 @@ internal fun EncodingSettingsPanel() {
     fun save(next: EncodingSettings) { store.save(next); settings = next }
     SectionLabel(stringResource(R.string.encoding_title))
     Panel {
+        val avc=settings.avc
+        EncodingChoice(stringResource(R.string.encoding_profile),avc.profile,
+            AvcOptions.profiles.keys.toList(),{ AvcOptions.profiles.getValue(it) }) { save(settings.copy(avc=avc.copy(profile=it))) }
+        EncodingChoice(stringResource(R.string.encoding_level),avc.level,
+            AvcOptions.levels.keys.toList(),{ AvcOptions.levels.getValue(it) }) { save(settings.copy(avc=avc.copy(level=it))) }
         EncodingChoice(stringResource(R.string.encoding_bitrate), settings.bitrateMbps,
             EncodingSettings.bitrates, { "$it Mbps" }) { save(settings.copy(bitrateMbps = it)) }
+        EncodingChoice(stringResource(R.string.encoding_bitrate_mode),avc.mode,
+            AvcOptions.modes.keys.toList(),{ AvcOptions.modes.getValue(it) }) { save(settings.copy(avc=avc.copy(mode=it))) }
         EncodingChoice(stringResource(R.string.encoding_fps), settings.fpsCap,
             EncodingSettings.frameRates, { "$it fps" }) { save(settings.copy(fpsCap = it)) }
         EncodingChoice(stringResource(R.string.encoding_keyframe), settings.keyframeSeconds,

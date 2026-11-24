@@ -1,6 +1,9 @@
 <resources>
     <string name="encoding_title">编码设置</string>
     <string name="encoding_auto">自动</string>
+    <string name="encoding_profile">H.264 Profile（档次）</string>
+    <string name="encoding_level">H.264 Level（级别）</string>
+    <string name="encoding_bitrate_mode">H.264 码率控制模式</string>
     <string name="encoding_bitrate">H.264 目标码率</string>
     <string name="encoding_fps">H.264 帧率上限</string>
     <string name="encoding_keyframe">H.264 关键帧间隔</string>

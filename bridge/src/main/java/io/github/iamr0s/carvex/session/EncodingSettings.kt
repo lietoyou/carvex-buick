@@ -8,6 +8,7 @@ data class EncodingSettings(
     val fpsCap: Int? = null,
     val keyframeSeconds: Int? = null,
     val playbackCodec: Codec? = null,
+    val avc: AvcOptions = AvcOptions.automatic,
 ) {
     companion object {
         val bitrates = listOf(2, 4, 8, 12, 16, 24)

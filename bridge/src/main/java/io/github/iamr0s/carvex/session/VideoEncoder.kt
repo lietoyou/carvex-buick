@@ -22,7 +22,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
      *  when the source is not ours to repaint, but it costs a full-screen blit per frame and adds
      *  three to four frames of latency, so it is opt-in and off by default. */
     private val frontSurface:Boolean,viewport:CastViewport?=null,background:((Int)->android.graphics.Bitmap?)?=null,
-    keyframeInterval:Int):AutoCloseable {
+    keyframeInterval:Int,avc:AvcOptions=AvcOptions.automatic,private val logAvc:(String)->Unit={}):AutoCloseable {
     companion object {
         /** Cadence of the still-picture media heartbeat. A picture can stay still for a long time,
          *  and the silence that follows is what a receiver reports as a lost video, so one repeat a
@@ -68,17 +68,74 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
             if(ranges.isEmpty())return null
             return maxOf(1,ranges.minOf{it.lower})..ranges.maxOf{it.upper}
         }
-        private fun createCompatibleCodec(width:Int,height:Int,fps:Int,hostFormat:Bundle?):MediaCodec {
+        private data class Started(val codec:MediaCodec,val surface:Surface,val ratePolicy:VideoRatePolicy,
+            val bitrate:Int,val levelCaps:MediaCodecInfo.VideoCapabilities?)
+
+        private fun openInput(width:Int,height:Int,fps:Int,bitrate:Int,interval:Int,hostFormat:Bundle?,
+            preference:AvcOptions,log:(String)->Unit):Started {
+            fun field(key:String)=hostFormat?.takeIf{it.containsKey(key)}?.getInt(key)
+            val host=AvcOptions(field(MediaFormat.KEY_PROFILE),field(MediaFormat.KEY_LEVEL),field(MediaFormat.KEY_BITRATE_MODE))
+            val available=candidates(hostFormat).filter{runCatching{
+                it.caps.videoCapabilities?.areSizeAndRateSupported(width,height,fps.toDouble())==true
+            }.getOrDefault(false)}
             val errors=mutableListOf<Exception>()
-            for(candidate in candidates(hostFormat)){
-                if(runCatching{candidate.caps.videoCapabilities?.areSizeAndRateSupported(width,height,fps.toDouble())==true}.getOrDefault(false)){
-                    try{return MediaCodec.createByCodecName(candidate.info.name)}catch(t:Exception){errors.add(t)}
+            val passes=if(preference==AvcOptions.automatic)listOf(false) else listOf(true,false)
+            for(manual in passes){
+                if(!manual && preference!=AvcOptions.automatic)
+                    log("AVC using host/automatic settings (${host.description()}); preference unavailable or specified by host")
+                for((info,caps) in available){
+                    var codec:MediaCodec?=null
+                    var surface:Surface?=null
+                    try{
+                        val range=requireNotNull(caps.videoCapabilities).bitrateRange
+                        val target=bitrate.coerceIn(maxOf(1,range.lower),range.upper)
+                        var levelCaps:MediaCodecInfo.VideoCapabilities?=null
+                        val selected=if(!manual)host else preference.preferredFor(host,
+                            caps.profileLevels.map{it.profile to it.level},
+                            {caps.encoderCapabilities?.isBitrateModeSupported(it)==true}){profile,level->
+                            val limits=MediaCodecInfo.CodecCapabilities.createFromProfileLevel(
+                                MediaFormat.MIMETYPE_VIDEO_AVC,profile,level)?.videoCapabilities
+                            val fits=limits!=null && limits.areSizeAndRateSupported(width,height,fps.toDouble()) &&
+                                limits.bitrateRange.contains(target)
+                            if(fits)levelCaps=limits
+                            fits
+                        }?:continue
+                        val format=encoderFormat(width,height,fps,target,interval,selected)
+                        if(manual && !caps.isFormatSupported(format))continue
+                        codec=MediaCodec.createByCodecName(info.name)
+                        codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
+                        surface=codec.createInputSurface()
+                        codec.start()
+                        val policy=VideoRatePolicy(target,maxOf(1,range.lower),minOf(range.upper,levelCaps?.bitrateRange?.upper?:range.upper))
+                        log("AVC configure accepted: encoder=${info.name} ${selected.description()} manual=$manual")
+                        return Started(codec,surface,policy,policy.configure(target),levelCaps)
+                    }catch(t:Exception){
+                        runCatching{codec?.release()};runCatching{surface?.release()}
+                        errors.add(t)
+                        log("AVC encoder ${info.name} rejected configuration (manual=$manual): ${t.message}")
+                    }
                 }
             }
-            throw IllegalStateException("${"No available AVC Surface encoder for "}${width}${"x"}${height}${"@"}${fps}${" with host profile/level/mode"}").also{error->errors.forEach{error.addSuppressed(it)}}
+            throw IllegalStateException("No available AVC Surface encoder for ${width}x${height}@$fps with host ${host.description()}")
+                .also{error->errors.forEach(error::addSuppressed)}
         }
+        private fun encoderFormat(width:Int,height:Int,fps:Int,target:Int,interval:Int,selected:AvcOptions)=
+            MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply{
+                setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+                setInteger(MediaFormat.KEY_BIT_RATE,target)
+                setInteger(MediaFormat.KEY_FRAME_RATE,fps)
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,interval)
+                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps.toFloat())
+                // Per-frame repeat hint; the still-picture heartbeat is independent.
+                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,(1_000_000L/fps).coerceAtLeast(1))
+                selected.profile?.let{setInteger(MediaFormat.KEY_PROFILE,it)}
+                selected.level?.let{setInteger(MediaFormat.KEY_LEVEL,it)}
+                selected.mode?.let{setInteger(MediaFormat.KEY_BITRATE_MODE,it)}
+            }
     }
-    private val codec=createCompatibleCodec(width,height,fps,hostFormat)
+    private val started=openInput(width,height,fps,bitrate,keyframeInterval,hostFormat,avc,logAvc)
+    private val codec=started.codec
     private val closed=AtomicBoolean(false)
     private val producing=AtomicBoolean(true)
     private val failureReported=AtomicBoolean(false)
@@ -89,8 +146,8 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     private val refreshLock=Any()
     private val rateLock=Any()
     private val pendingBitrate=AtomicInteger(0)
-    private val ratePolicy:VideoRatePolicy
-    val initialBitrate:Int
+    private val ratePolicy=started.ratePolicy
+    val initialBitrate=started.bitrate
     val encoderName:String get()=codec.name
     val hardwareAccelerated:Boolean get()=codec.codecInfo.isHardwareAccelerated
     @Volatile private var bitrateSupported=true
@@ -108,49 +165,11 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
      *  request. With no front surface built, this is the only repeat available. */
     @Volatile var repeatFrame:(()->Unit)?=null
     @Volatile private var recover=true
-    private val codecSurface:Surface
+    private val codecSurface=started.surface
     /** Null when EGL is unavailable here; the codec surface then goes straight to the picture source. */
     private val front:EncoderFrontSurface?
     val surface:Surface
     init {
-        try {
-            val caps=codec.codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)
-            require(requireNotNull(caps.videoCapabilities).areSizeAndRateSupported(width,height,fps.toDouble())){"Encoder cannot support negotiated size/FPS"}
-            val supportedRange=requireNotNull(caps.videoCapabilities).bitrateRange
-            val minimum=maxOf(1,supportedRange.lower)
-            val maximum=supportedRange.upper
-            require(minimum<=maximum){"No AVC bitrate intersection with configured range"}
-            ratePolicy=VideoRatePolicy(bitrate,minimum,maximum)
-            initialBitrate=ratePolicy.configure(bitrate)
-            val format=MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply{
-                setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE,initialBitrate);setInteger(MediaFormat.KEY_FRAME_RATE,fps)
-                // Real-time projection: avoid reference reordering and B-frame latency.
-                setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,keyframeInterval)
-                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps.toFloat())
-                // Repeat the previous frame after one frame interval, not after the heartbeat
-                // interval: this is what holds the output cadence at the configured frame rate when
-                // the picture source submits less often than that. Widening it to a second silently
-                // drops the output to whatever the source happens to produce. The still-picture
-                // heartbeat is a separate path ([repeatFrame]) and needs no stretched hint.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,(1_000_000L/fps).coerceAtLeast(1))
-            }
-            if(hostFormat!=null){
-                for(key in listOf("profile","level","bitrate-mode")){
-                    if(hostFormat.containsKey(key)){
-                        val v=hostFormat.getInt(key)
-                        when(key){
-                            "profile"->require(caps.profileLevels.any{it.profile==v}){"Unsupported host AVC profile"}
-                            "level"->require(caps.profileLevels.any{it.level>=v}){"Unsupported host AVC level"}
-                            "bitrate-mode"->require(requireNotNull(caps.encoderCapabilities).isBitrateModeSupported(v))
-                        };format.setInteger(key,v)
-                    }
-                }
-            }
-            codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
-            codecSurface=codec.createInputSurface();codec.start()
-        }catch(t:Throwable){codec.release();throw t}
         // Only built on request: the front surface is what lets a still picture be resubmitted, but it
         // also costs a full-screen blit per frame and a few frames of added latency, and a source that
         // repaints on request needs neither.
@@ -240,6 +259,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
             // to call while a codec output buffer is still held. The caller sends it afterwards.
             fun configurationPacket():Packet?{
                 val changed=configuration.takeChanged()?:return null
+                logAvc("AVC bitstream: profile_idc=${changed[1].toInt() and 255} constraints=${changed[2].toInt() and 255} level_idc=${changed[3].toInt() and 255}")
                 recover=true;requestIdr()
                 return Packet(VideoWire.config(changed,width,height),true,false,refreshGeneration.get())
             }
@@ -315,6 +335,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
         require(value>0)
         if(closed.get()||!producing.get())return false
         return runCatching{
+            if(started.levelCaps?.areSizeAndRateSupported(width,height,value.toDouble())==false)return false
             codec.setParameters(Bundle().apply{
                 putFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,value.toFloat())
                 putInt(MediaFormat.KEY_FRAME_RATE,value)

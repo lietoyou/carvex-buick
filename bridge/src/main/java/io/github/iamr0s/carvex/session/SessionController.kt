@@ -824,7 +824,7 @@ class SessionController(
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
                     frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport?.fullCanvas==false)backdrop else null,
-                    keyframeInterval=interval)
+                    keyframeInterval=interval,avc=encoding.avc,logAvc={BridgeStore.log(id,it)})
                 val v=r.own(makeEncoder(fps));video=v
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
                 BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate)}
