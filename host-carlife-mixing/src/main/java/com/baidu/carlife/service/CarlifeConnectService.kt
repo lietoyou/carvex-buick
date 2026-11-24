@@ -3,6 +3,7 @@ import android.app.*
 import android.content.*
 import android.os.*
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceDelegate
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceOwner
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceSession
@@ -15,6 +16,7 @@ class CarlifeConnectService:Service() {
     private val binder=Binder()
     private var disconnectJob:Job?=null
     private var sessionJob:Job?=null
+    private var hostLease:ServiceConnection?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     override fun onCreate(){
         super.onCreate()
@@ -39,7 +41,7 @@ class CarlifeConnectService:Service() {
                 try{sessionJob?.cancelAndJoin();controller.disconnect()}
                 catch(t:CancellationException){throw t}
                 catch(t:Exception){delegate.log("entry","Local disconnect failed "+t.javaClass.simpleName+" "+(t.message?:""))}
-                finally{stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+                finally{releaseNativeHost();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
             }
             return START_NOT_STICKY
         }
@@ -51,7 +53,7 @@ class CarlifeConnectService:Service() {
             intent?.getIntExtra("usb_type", -1) ?: -1,
             intent?.getBooleanExtra("is_box", false) ?: false,
         )
-        if(!((internal&&intent?.action==CONNECT)||hostRequest)){delegate.log("entry","Unsupported or invalid service entry");if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId);return START_NOT_STICKY}
+        if(!delegate.brand.canStartSession(internal&&intent?.action==CONNECT,hostRequest)){delegate.log("entry","Unsupported or invalid service entry");if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId);return START_NOT_STICKY}
         val missing=delegate.missingPermissions()
         if(missing.isNotEmpty()){delegate.log("entry","Required permission missing: "+missing.joinToString());stopSelf(startId);return START_NOT_STICKY}
         try{startForeground(1,notification("准备连接"))}catch(t:Exception){delegate.log("entry","Foreground start failed "+t.javaClass.simpleName);stopSelf(startId);return START_NOT_STICKY}
@@ -62,17 +64,48 @@ class CarlifeConnectService:Service() {
     private fun startSession(hostRequest:Boolean){
         sessionJob=scope.launch{
             try {
+                if(delegate.brand.requiresNativeEntry)retainNativeHost()
                 controller.start(hostRequest)
-                controller.status.distinctUntilChanged().collect{status->
+                controller.status.distinctUntilChanged().first{status->
                     getSystemService(NotificationManager::class.java).notify(1,notification(status.text))
-                    if(status.failed){stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+                    status.failed
                 }
+                releaseNativeHost();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
             }catch(t:CancellationException){throw t}
             catch(t:Exception){
-                delegate.log("entry","Session start failed "+t.javaClass.simpleName+" "+(t.message?:""))
+                releaseNativeHost()
+                delegate.entryFailed("Session start failed: "+(t.message?:t.javaClass.simpleName))
                 stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
             }
         }
+    }
+    /** Pins only the host service. No media callbacks or cast request until the receiver is ready. */
+    private suspend fun retainNativeHost() {
+        val connected=CompletableDeferred<Unit>()
+        val connection=object:ServiceConnection {
+            private fun lost(reason:String) {
+                if(hostLease!==this || disconnectJob?.isActive==true)return
+                if(connected.completeExceptionally(IllegalStateException(reason)))return
+                sessionJob?.cancel()
+                controller.close()
+                delegate.entryFailed(reason)
+                releaseNativeHost()
+                stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
+            }
+            override fun onServiceConnected(name:ComponentName,binder:IBinder){connected.complete(Unit)}
+            override fun onServiceDisconnected(name:ComponentName)=lost("CarWith host lease disconnected")
+            override fun onBindingDied(name:ComponentName)=lost("CarWith host lease died")
+            override fun onNullBinding(name:ComponentName)=lost("CarWith host lease rejected")
+        }
+        val brand=delegate.brand
+        val intent=Intent().setClassName(brand.hostPackage,brand.hostServiceClasses.single())
+        check(bindService(intent,connection,Context.BIND_AUTO_CREATE)){"CarWith host lease unavailable"}
+        hostLease=connection
+        check(withTimeoutOrNull(10_000){connected.await();true}==true){"CarWith host lease timed out"}
+        delegate.log("entry","CarWith native entry; host lease connected; starting transport without media callbacks")
+    }
+    private fun releaseNativeHost(){
+        hostLease?.let{hostLease=null;unbindService(it)}
     }
     private fun notification(text:String):Notification {
         val stop=PendingIntent.getService(this,1,Intent(this,CarlifeConnectService::class.java).setAction(STOP).putExtra("internal_token",token(this)),
@@ -82,7 +115,10 @@ class CarlifeConnectService:Service() {
     override fun onDestroy(){
         if(activeInstance===this)activeInstance=null
         scope.cancel()
-        try{if(::delegate.isInitialized)controller.close()}finally{super.onDestroy()}
+        try{if(::delegate.isInitialized)controller.close()}finally{
+            releaseNativeHost()
+            super.onDestroy()
+        }
     }
     companion object {
         const val CONNECT="io.github.iamr0s.carvex.CONNECT";const val STOP="io.github.iamr0s.carvex.STOP"

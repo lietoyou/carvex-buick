@@ -9,6 +9,10 @@ data class MixingBrand(
     val manufacturer: String,
     val pluginId: String,
 ) {
+    val requiresNativeEntry: Boolean get() = id == "xiaomi"
+    fun canStartSession(internalConnect: Boolean, hostRequest: Boolean): Boolean =
+        hostRequest || (internalConnect && !requiresNativeEntry)
+
     fun acceptsHostIntent(packageName: String?, className: String?, manufacturerValue: String?, usbType: Int, isBox: Boolean): Boolean =
         packageName == hostPackage && className in hostServiceClasses &&
             manufacturerValue == manufacturer && usbType in 0..1 && !isBox

@@ -10,6 +10,7 @@
     <string name="session_ping_unavailable">当前会话没有提供独立的延迟测试</string>
     <string name="log_title">桥接诊断</string>
     <string name="required_permission_error">缺少必要权限</string>
+    <string name="carwith_open_manually">已选好车机，请从系统设置中的 CarWith 发起连接。</string>
     <string name="scan_failed">设备扫描失败</string>
     <string name="phone_mac">手机蓝牙 MAC</string>
     <string name="phone_mac_supporting">CarPlay 身份握手需要此地址，请填写真实的大写 MAC。</string>

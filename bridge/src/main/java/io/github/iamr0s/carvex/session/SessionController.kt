@@ -136,7 +136,8 @@ class SessionController(
         val ended=AtomicBoolean(false)
         val phoneMic=preferPhoneMic()
         val encoding=encodingSettings()
-        val hostOnlyVideo=fromHost && localContent==null
+        val mediaOrder=HostMediaOrder.forEntry(fromHost,localContent!=null)
+        val hostOnlyVideo=mediaOrder==HostMediaOrder.AFTER_RECEIVER
         val requestedViewport=if(fromHost)castViewport?.invoke() else null
         val voiceToggle=r.own(VoiceButtonToggle())
         val receiverAudio=AtomicReference<List<AudioCapabilities.Entry>>(emptyList())
@@ -530,14 +531,18 @@ class SessionController(
             }
         })
         var handingOffSurface=false
+        suspend fun attachHostMedia(){
+            h.bind()
+            h.selectCarLifePlusAudio()
+            BridgeStore.log(id,"Host media callbacks registered; PCM route selected")
+        }
         try{
-            if(fromHost){
-                phase(Stage.HOST,12000){
-                    h.bind()
-                    h.selectCarLifePlusAudio()
-                    BridgeStore.log(id,"CarWith audio route requested immediately after host binding; preferred source PCM=48000 Hz; actual callback format remains authoritative")
-                }
-            }else BridgeStore.log(id,"Session not started by CarWith; the app-owned display keeps the encoder surface")
+            if(hostOnlyVideo){
+                BridgeStore.log(id,"Native host entry; deferring media attachment until receiver setup completes")
+            }else if(!fromHost)BridgeStore.log(id,"Session not started by CarWith; the app-owned display keeps the encoder surface")
+            mediaOrder.beforeTransport {
+                phase(Stage.HOST,12000){attachHostMedia()}
+            }
         // A 方案：CarPlay 的握手与会话构造收进 :protocol-carplay；媒体仍由本类驱动。
         val carPlayHost=object:CarPlayHost{
             override fun log(message:String)=BridgeStore.log(id,message)
@@ -732,17 +737,23 @@ class SessionController(
                 true
             }}
             air.requestKeyFrame={video.get()?.requestIdr()?:false}
-            val screen=phase(Stage.PAIR,90000){air.prepare(onReceiverInfo={info->
-                if(!ended.get())BridgeStore.update(id){it.copy(receiverInfo=info)}
-            }){
-                if(!ended.get())BridgeStore.update(id){it.copy(stage=Stage.SETUP,detail=Stage.SETUP.title,error=null)}
-            }}
-            handoff.targetAttach(targetRef,peerCandidate)
-            check(handoff.airplayReady(targetRef).committed)
-            cutoverTimer.cancel(false)
-
-            receiverAudio.set(air.receiverAudio)
-            BridgeStore.update(id){it.copy(receiverAudioEntries=air.receiverAudio.size)}
+            val screen=mediaOrder.prepareReceiver(prepare={
+                val display=phase(Stage.PAIR,90000){air.prepare(onReceiverInfo={info->
+                    if(!ended.get())BridgeStore.update(id){it.copy(receiverInfo=info)}
+                }){
+                    if(!ended.get())BridgeStore.update(id){it.copy(stage=Stage.SETUP,detail=Stage.SETUP.title,error=null)}
+                }}
+                handoff.targetAttach(targetRef,peerCandidate)
+                check(handoff.airplayReady(targetRef).committed)
+                cutoverTimer.cancel(false)
+                receiverAudio.set(air.receiverAudio)
+                BridgeStore.update(id){it.copy(receiverAudioEntries=air.receiverAudio.size)}
+                display
+            }){display->
+                BridgeStore.log(id,if(display!=null)"Receiver video RECORD accepted; attaching host media"
+                    else "Receiver control ready without display; attaching host for audio only")
+                phase(Stage.SETUP,12000){attachHostMedia()}
+            }
             phase(Stage.SETUP,15000){
                 val activeScreen=screen
                 if(activeScreen==null){

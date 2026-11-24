@@ -7,7 +7,6 @@ import io.github.iamr0s.carvex.carplay.core.*
 import io.github.iamr0s.carvex.pcm.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Mutex
 import java.net.*
 import java.io.*
@@ -329,82 +328,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         publication.start() // Idempotent: the network handoff already published on this lease.
         val discovery=if(bootstrap.endpoint?.metadata==null)
             ReceiverDiscovery(context,path,bootstrap,resources,log).also{it.start()}else null
-        val metadata=try{bootstrap.endpoint?.metadata?.let{cached->
-            // A discovered endpoint does not acquire an extra mandatory invitation
-            // gate just because it was resolved before constructing AirSession.
-            runBlocking{withTimeout(25000){published.await()}}
-            cached
-        }?:runBlocking{withTimeout(25000){
-            published.await()
-            log("Startup: publication ready; awaiting receiver metadata")
-            val result=Channel<Result<ReceiverMetadata>>(1)
-            val discoveryJob=launch {
-                try {
-                    val found=requireNotNull(discovery).await()
-                    acceptablePeers=acceptablePeers+listOfNotNull(found.endpoint)+found.endpoints
-                    publication.candidates(acceptablePeers)
-                    result.send(Result.success(found))
-                }
-                catch(t:TimeoutCancellationException){
-                    currentCoroutineContext().ensureActive()
-                    result.send(Result.failure(t))
-                }
-                catch(t:CancellationException){throw t}
-                catch(t:SecurityException){throw t}
-                catch(t:Exception){
-                    if(isActive){
-                        log("AirPlay discovery failed category=DISCOVERY_FAILED: "+t.javaClass.simpleName+" "+(t.message?:""))
-                        result.send(Result.failure(t))
-                    }
-                }
-            }
-            try {
-                val selected=select<Result<ReceiverMetadata>> {
-                    result.onReceive{value->
-                        if(value.isSuccess){
-                            log("Startup: receiver metadata ready; invitation is an independent input")
-                            value
-                        }else{
-                            // 0x4301 已经过 iAP 认证；固件序列从 /info 开始，没有 invitation 闸门。
-                            // 真车机（如 FRONTLANDER）既不广播 _airplay._tcp 也不发 invitation，
-                            // 再等 invitation 只会把 25 秒预算耗尽在 discovery 上。
-                            log("Startup: discovery failed; using the 0x4301 AirPlay endpoint without an invitation")
-                            Result.success(ReceiverMetadata(null,bootstrap.publicKey,null,endpoint=address))
-                        }
-                    }
-                    invited.onAwait{
-                        // Candidate signal only: the current4301 supplies the endpoint,
-                        // and the subsequent security route must still verify the peer.
-                        log("Startup: invitation candidate received; using current4301 endpoint without a new trust assertion")
-                        Result.success(ReceiverMetadata(null,bootstrap.publicKey,null,endpoint=address))
-                    }
-                }
-                val resolved=selected.getOrElse{
-                    log("Startup: receiver metadata unavailable; using the 0x4301 AirPlay endpoint")
-                    ReceiverMetadata(null,bootstrap.publicKey,null,endpoint=address)
-                }
-                resolved
-            } finally {
-                discoveryJob.cancel()
-                result.close()
-                discovery?.let{resources.release(it)}
-            }
-        }}}catch(t:TimeoutCancellationException){
-            // Local stage deadline is a connection failure, not user coroutine cancellation.
-            throw SocketTimeoutException("${"AirPlay startup deadline: publication="}${published.isCompleted}${" receiver/invitation pending; validInvitation="}${invited.isCompleted}").also{it.initCause(t)}
-        }
-        log("Startup endpoint candidate ready; publication="+published.isCompleted+" invitationObserved="+invited.isCompleted)
-        // 邀请来源的可接受集合：0x4301 的地址（已在字段初始化里），加上 Bonjour 解析到的地址。
-        acceptablePeers=acceptablePeers+listOfNotNull(metadata.endpoint)+metadata.endpoints
-        publication.candidates(acceptablePeers)
-        val store=PairStore(context);val identity=store.identity()
         // Local policy: retain bootstrap-first ordering, but keep each address
         // paired with its own source port. This is not an Apple priority claim.
-        fun openControlSocket():java.net.Socket {
-            var last:Exception?=null
-            val direct=bootstrap.endpoint?.addresses.orEmpty().mapNotNull{runCatching{Bootstrap.address(path.properties,it)}.getOrNull()}
-            log("control endpoint sources: bonjourPort="+(metadata.port?.toString()?:"none")+" bootstrapPort="+bootstrap.port)
-            val discovered=listOfNotNull(metadata.endpoint)+metadata.endpoints
+        fun openControlSocket(candidate:ReceiverMetadata?,includeStart:Boolean):java.net.Socket {
+            events.requireCurrent()
+            var last:IOException?=null
+            val direct=if(includeStart)bootstrap.endpoint?.addresses.orEmpty().mapNotNull{runCatching{Bootstrap.address(path.properties,it)}.getOrNull()} else emptyList()
+            log("control endpoint sources: bonjourPort="+(candidate?.port?.toString()?:"none")+" useCurrent4301="+includeStart)
+            val discovered=listOfNotNull(candidate?.endpoint)+candidate?.endpoints.orEmpty()
             fun show(xs:List<java.net.InetAddress>)=xs.joinToString(","){a->
                 a.hostAddress+(when(a){is java.net.Inet6Address->"(scope="+a.scopeId+")";else->""})}
             // 本端地址要现取：`locals` 是网络就绪那一刻的快照，而 IPv6 link-local 往往晚一步形成
@@ -418,26 +349,41 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             }
             val waitUntil=System.nanoTime()+3_000_000_000L
             var localsNow=currentLocals()
-            var candidates=ControlEndpointCandidates.select(localsNow,direct,bootstrap.port,discovered,metadata.port)
+            var candidates=ControlEndpointCandidates.select(localsNow,direct,bootstrap.port,discovered,candidate?.port)
             while(candidates.isEmpty()&&System.nanoTime()<waitUntil){
                 Thread.sleep(150)
                 localsNow=currentLocals()
-                candidates=ControlEndpointCandidates.select(localsNow,direct,bootstrap.port,discovered,metadata.port)
+                candidates=ControlEndpointCandidates.select(localsNow,direct,bootstrap.port,discovered,candidate?.port)
             }
             if(candidates.isEmpty())
-                throw IllegalStateException("no usable AirPlay control endpoint; local=["+show(localsNow)+
+                throw ConnectException("no usable AirPlay control endpoint; local=["+show(localsNow)+
                     "] iap2=["+show(direct)+"] bonjour=["+show(discovered)+"]")
             log("control candidates="+candidates.joinToString(","){it.source.toString()+"@"+it.address.hostAddress+":"+it.port}+" local="+show(localsNow))
             for(candidate in candidates){
                 try{ return connectedSocket(candidate.address,candidate.port) }
-                catch(t:Exception){
+                catch(t:IOException){
                     last=t
                     log("control connect failed source="+candidate.source+" at "+candidate.address.hostAddress+":"+candidate.port+" "+(t.message?:t.javaClass.simpleName))
                 }
             }
-            throw last?:IllegalStateException("control connect produced no attempt")
+            throw last?:ConnectException("control connect produced no attempt")
         }
-        val controlSocket=openControlSocket()
+        val (controlSocket,observed)=try{runBlocking{
+            openPublishedControl(bootstrap.endpointSource==SecurityEntry.IAP_START && bootstrap.startSessionReady,
+                bootstrap.endpoint?.metadata,
+                awaitPublication={if(withTimeoutOrNull(25000){published.await();true}!=true)
+                    throw SocketTimeoutException("AirPlay control publication deadline")},
+                resolve={wait->
+                    events.requireCurrent()
+                    try{requireNotNull(discovery).forControl(wait)}
+                    catch(t:IOException){log("Bonjour unavailable: "+t.javaClass.simpleName);null}
+                },connect=::openControlSocket)
+        }}finally{discovery?.let{resources.release(it)}}
+        val metadata=observed?:ReceiverMetadata(null,bootstrap.publicKey,null,endpoint=address)
+        log("Startup control socket ready; Bonjour metadata="+(observed!=null)+" invitationObserved="+invited.isCompleted)
+        acceptablePeers=acceptablePeers+listOfNotNull(metadata.endpoint)+metadata.endpoints
+        publication.candidates(acceptablePeers)
+        val store=PairStore(context);val identity=store.identity()
         address=controlSocket.inetAddress
         val controlLocal=controlSocket.localAddress
         localMediaAddress=controlLocal

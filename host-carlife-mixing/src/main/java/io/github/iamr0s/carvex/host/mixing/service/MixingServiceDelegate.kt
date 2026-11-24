@@ -17,6 +17,7 @@ interface MixingServiceDelegate {
     fun missingPermissions(): List<String>
     fun notification(text: String, disconnect: PendingIntent): Notification
     fun log(tag: String, message: String)
+    fun entryFailed(message: String)
 }
 
 data class MixingSessionStatus(val text: String, val failed: Boolean)

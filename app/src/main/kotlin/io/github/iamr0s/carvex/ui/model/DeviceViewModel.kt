@@ -169,8 +169,19 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // The UI keeps the legacy Method key for preference migration, but the
                 // transport boundary receives the protocol/carrier pair.
-                transport.connect(device, method.mode)
-                appendLog(group, "INFO" to "real session requested target=${device.address}")
+                when (transport.connect(device, method.mode)) {
+                    ConnectionEntry.SERVICE_STARTED -> appendLog(group, "INFO" to "real session requested target=${device.address}")
+                    ConnectionEntry.HOST_UI_OPENED -> {
+                        appendLog(group, "INFO" to "Opened CarWith; only its native service entry starts the transport")
+                        // Opening (or backing out of) the host UI is not a live session.
+                        applySessionState(BridgeStore.state.value)
+                    }
+                    ConnectionEntry.OPEN_HOST_MANUALLY -> {
+                        appendLog(group, "INFO" to "CarWith UI unavailable; target saved for native entry")
+                        applySessionState(BridgeStore.state.value)
+                        say(appContext.getString(R.string.carwith_open_manually))
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {

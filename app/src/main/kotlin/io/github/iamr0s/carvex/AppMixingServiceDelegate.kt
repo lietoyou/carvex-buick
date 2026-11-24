@@ -57,7 +57,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
                     log("entry", "Shizuku read local Bluetooth MAC: $mac")
                 }
             }
-            controller.start(fromHost || localVideo == null)
+            controller.start(fromHost)
         }
 
         override suspend fun disconnect() = controller.disconnect()
@@ -75,6 +75,11 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
 
     override fun missingPermissions(): List<String> = Permissions.missing(service)
     override fun log(tag: String, message: String) = BridgeStore.log(tag, message)
+    override fun entryFailed(message: String) {
+        val id = BridgeStore.begin(0)
+        BridgeStore.update(id) { it.copy(stage = Stage.FAILED, detail = message, error = message) }
+        log(id, message)
+    }
 
     override fun notification(text: String, disconnect: PendingIntent): Notification {
         val open = PendingIntent.getActivity(service, 0, Intent(service, MainActivity::class.java),

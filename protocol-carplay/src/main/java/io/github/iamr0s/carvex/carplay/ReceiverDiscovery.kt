@@ -163,6 +163,10 @@ class ReceiverDiscovery(context:Context,private val path:NetworkPath,private val
         }catch(t:Exception){ready.completeExceptionally(t)}
     }
     suspend fun await():ReceiverMetadata=withTimeout(15000){ready.await()}
+    suspend fun forControl(waitForNew:Boolean):ReceiverMetadata? {
+        if(!waitForNew && !ready.isCompleted && seen.isEmpty())return null
+        return withTimeoutOrNull(15000){ready.await()}
+    }
     override fun close(){
         if(closed.compareAndSet(false,true)){
             pending.clear()
