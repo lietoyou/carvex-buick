@@ -2,12 +2,10 @@
 
 **BOX OFF Xiaomi port**: based on upstream `aa7b750` and the `8.1.1-carplay.C+modes3` reference APK
 (SHA-256 `f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`). Building does not require the original APK.
-On Xiaomi, both manual and host starts hand the Surface to CarWith as soon as the receiver video channel is ready.
-There is no local splash or desktop fallback, with or without the canvas. A first frame written to the channel
-does not confirm that the receiver displayed it. Settings provide an optional, configurable
-3082×814 canvas, a 2400×720 input at (340,94) from the top left, and wallpaper selection effective on reconnect.
-Unsupported encoder dimensions fall back to negotiated full screen. Touch mapping follows the active layout.
-The optional canvas requests `viewAreas`; border touches are excluded. The Xiaomi CarLife+ 8.8.5 host callback distinguishes `1` media, `2` TTS (such as navigation prompts), and `3` VR (assistant playback). The bridge preserves each PCM category and its start/stop events. CarVex still negotiates output with the receiver; three simultaneous streams are not guaranteed.
+On Xiaomi, both manual and host starts give CarWith a separate input Surface when the receiver video channel is ready. The app composites its UI onto the output canvas, then H.264-encodes the complete canvas once, even when both layers have the same size. There is no local splash or desktop fallback. A written frame does not confirm that the receiver displayed it.
+On each connection both layers default to the selected `/info` display dimensions, with the CarWith window at `(0,0)`. Set either size independently or leave both fields of a size pair blank to follow the receiver. Position is in pixels measured right and up from the bottom left of the output canvas. Wallpaper is visible only in the margins. Changes apply on reconnect.
+A rectangle that no longer fits or an unsupported custom AVC canvas falls back to full-display composition for this session without overwriting preferences. An enabled, explicitly saved legacy layout keeps its visual position by converting its top offset to a bottom offset. The implicit legacy template is not retained.
+The canvas requests `viewAreas`; touch mapping follows the effective layout and ignores border touches. The Xiaomi CarLife+ 8.8.5 host callback distinguishes `1` media, `2` TTS (such as navigation prompts), and `3` VR (assistant playback). The bridge preserves each PCM category and its start/stop events. CarVex still negotiates output with the receiver; three simultaneous streams are not guaranteed.
 Users can select the phone microphone or retain the upstream negotiated route.
 Settings → Encoding settings applies on the next connection; all settings default to Automatic. H.264 offers a target bitrate, frame rate limit, and keyframe interval. Bitrate can still adapt. The receiver, host and encoder constrain frame rate; an unusable cap falls back to the negotiated rate. An explicit host keyframe interval takes precedence.
 Playback can prefer AAC-ELD, AAC-LC, Opus or uncompressed PCM16. Media, guidance and assistant each retain their route order; a preference only ranks advertised and locally supported formats within that route. An unavailable preference falls back without redirecting audio to obtain a codec. Standalone microphone selection is unchanged.

@@ -5,23 +5,16 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
-import io.github.iamr0s.carvex.session.CastViewport
+import androidx.core.content.edit
+import io.github.iamr0s.carvex.session.CanvasLayout
+import io.github.iamr0s.carvex.session.CanvasSize
 
 internal class BoxProjectionPrefs(private val context: Context) {
     private val prefs=context.getSharedPreferences("box_projection",Context.MODE_PRIVATE)
-    var enabled:Boolean
-        get()=prefs.getBoolean("enabled",true)
-        set(value){prefs.edit().putBoolean("enabled",value).apply()}
     var phoneMic:Boolean
         get()=prefs.getBoolean("phoneMic",false)
         set(value){prefs.edit().putBoolean("phoneMic",value).apply()}
-    private val keys=listOf("width","height","inputWidth","inputHeight","left","top")
-    fun geometry():CastViewport {
-        val defaults=CastViewport()
-        val values=keys.zip(numbers(defaults)).map{(key,fallback)->prefs.getInt(key,fallback)}
-        return parse(values.map{it.toString()})?:defaults
-    }
-    fun read():CastViewport?=if(enabled)geometry() else null
+    fun read():CanvasLayout=storedLayout(prefs.all)
     fun wallpaper(uri:Uri?):Boolean {
         val old=prefs.getString("wallpaper",null)
         if(uri!=null && runCatching{context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}.isFailure)return false
@@ -44,15 +37,39 @@ internal class BoxProjectionPrefs(private val context: Context) {
         }
         return prefs.getString("wallpaper",null)?.let{runCatching{decode(it)}.getOrNull()}?:decode(null)
     }
-    fun save(layout:CastViewport) {
-        prefs.edit().also{e->keys.zip(numbers(layout)).forEach{(key,value)->e.putInt(key,value)}}.apply()
+    fun save(layout:CanvasLayout) {
+        prefs.edit {
+            keys.zip(numbers(layout)).forEach{(key,value)->if(value==null)remove(key) else putInt(key,value)}
+            remove("top")
+            remove("enabled")
+        }
     }
     companion object {
-        fun numbers(v:CastViewport)=listOf(v.width,v.height,v.inputWidth,v.inputHeight,v.left,v.top)
-        fun parse(text:List<String>):CastViewport? {
+        private val keys=listOf("width","height","inputWidth","inputHeight","left","bottom")
+        fun numbers(v:CanvasLayout)=listOf(v.canvas?.width,v.canvas?.height,v.content?.width,v.content?.height,v.left,v.bottom)
+        fun parse(text:List<String>):CanvasLayout? {
             if(text.size!=6)return null
-            val n=text.map{it.toIntOrNull()?:return null}
-            return runCatching{CastViewport(n[0],n[1],n[2],n[3],n[4],n[5])}.getOrNull()
+            return runCatching {
+                fun size(i:Int):CanvasSize? {
+                    if(text[i].isEmpty() && text[i+1].isEmpty())return null
+                    val w=text[i].toInt();val h=text[i+1].toInt()
+                    require(w in 128..8192 && h in 128..8192)
+                    if(i==0)require(w%2==0 && h%2==0)
+                    return CanvasSize(w,h)
+                }
+                CanvasLayout(size(0),size(2),text[4].ifEmpty{"0"}.toInt(),text[5].ifEmpty{"0"}.toInt())
+            }.getOrNull()
+        }
+        fun storedLayout(values:Map<String,*>):CanvasLayout {
+            fun field(key:String)=(values[key] as? Int)?.toString().orEmpty()
+            if("bottom" in values)return parse(keys.map(::field))?:CanvasLayout()
+            // Old builds wrote all six numbers only on explicit save. Their implicit template is not a user choice.
+            val legacy=keys.dropLast(1)+"top"
+            if(values["enabled"]==false || !legacy.all{values[it] is Int})return CanvasLayout()
+            val top=values["top"] as Int
+            if(top<0)return CanvasLayout()
+            val bottom=(values["height"] as Int).toLong()-(values["inputHeight"] as Int)-top
+            return parse(keys.dropLast(1).map(::field)+bottom.toString())?:CanvasLayout()
         }
     }
 }

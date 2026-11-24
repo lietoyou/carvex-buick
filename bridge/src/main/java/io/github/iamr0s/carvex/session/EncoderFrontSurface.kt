@@ -76,7 +76,7 @@ class EncoderFrontSurface private constructor(
             // still would block this thread until it decides to submit something.
             if(fresh.getAndSet(false))texture.updateTexImage()
             texture.getTransformMatrix(transform)
-            if(viewport==null) GLES20.glViewport(0,0,width,height) else {
+            if(viewport==null || viewport.fullCanvas) GLES20.glViewport(0,0,width,height) else {
                 GLES20.glClearColor(15f/255,17f/255,21f/255,1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 backdrop?.let{

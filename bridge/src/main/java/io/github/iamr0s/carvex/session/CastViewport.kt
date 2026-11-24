@@ -2,15 +2,38 @@ package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.carplay.core.TouchSample
 
-/** Local composition geometry; the receiver still owns its HID coordinate space. */
-data class CastViewport(val width:Int=3082,val height:Int=814,val inputWidth:Int=2400,
-    val inputHeight:Int=720,val left:Int=340,val top:Int=94) {
+data class CanvasSize(val width:Int,val height:Int) {
+    init { require(width>1 && height>1) }
+    fun fits(inner:CanvasSize,x:Int,y:Int)=x in 0..width-inner.width && y in 0..height-inner.height
+}
+
+/** Null dimensions follow the selected /info display, independently of the other layer. */
+data class CanvasLayout(val canvas:CanvasSize?=null,val content:CanvasSize?=null,val left:Int=0,val bottom:Int=0) {
     init {
-        require(listOf(width,height,inputWidth,inputHeight).all { it in 128..8192 && it%2==0 })
-        require(inputWidth<=width && inputHeight<=height)
-        require(left in 0..width-inputWidth && top in 0..height-inputHeight && left%2==0 && top%2==0)
+        require(left>=0 && bottom>=0)
+        require(canvas==null || (left<canvas.width && bottom<canvas.height))
+        require(canvas==null || content==null || canvas.fits(content,left,bottom))
+        require(canvas!=null || content!=null || (left==0 && bottom==0))
     }
-    val bottom get()=height-top-inputHeight
+
+    fun resolve(receiver:CanvasSize,supportsCanvas:(CanvasSize)->Boolean,onFallback:(String)->Unit):CastViewport {
+        val outer=canvas?:receiver
+        val inner=content?:receiver
+        val reason=when {
+            !outer.fits(inner,left,bottom)->"CarWith rectangle outside canvas"
+            outer!=receiver && !supportsCanvas(outer)->"AVC encoder does not support canvas"
+            else->return CastViewport(outer.width,outer.height,inner.width,inner.height,left,bottom)
+        }
+        onFallback(reason)
+        return CastViewport(receiver.width,receiver.height,receiver.width,receiver.height,0,0)
+    }
+}
+
+/** GL uses (left,bottom); Android touch coordinates start at the top left. */
+data class CastViewport(val width:Int,val height:Int,val inputWidth:Int,val inputHeight:Int,val left:Int,val bottom:Int) {
+    init { require(CanvasSize(width,height).fits(CanvasSize(inputWidth,inputHeight),left,bottom)) }
+    val fullCanvas get()=width==inputWidth && height==inputHeight
+    private val top get()=height-bottom-inputHeight
 
     fun map(sample:TouchSample,receiverWidth:Int,receiverHeight:Int):TouchSample? {
         fun axis(value:Float,receiver:Int,canvas:Int,offset:Int):Float =

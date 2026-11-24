@@ -47,7 +47,7 @@ class SessionController(
     private val hostFactory:(Context,HostCallbacks)->CastHost,
     /** 由 `:app` 注入的协议栈；编排层只按它声明的能力决策，不认识具体协议实现。 */
     private val protocol:ProtocolStack,
-    private val castViewport:(()->CastViewport?)?=null,
+    private val castViewport:(()->CanvasLayout)?=null,
     private val backdrop:((Int)->android.graphics.Bitmap?)?=null,
     private val preferPhoneMic:()->Boolean={false},
     private val encodingSettings:()->EncodingSettings={EncodingSettings()}) : CastSession {
@@ -754,8 +754,10 @@ class SessionController(
                     (format?.getInt("fps")?:format?.getInt("maxFPS"))?.takeIf{it>0}
                 else listOfNotNull(format?.getInt("fps"),format?.getInt("maxFPS")).filter{it>0}.minOrNull()
                 val negotiatedLimit=minOf(activeScreen.fps,hostFpsHint?:Int.MAX_VALUE)
-                val viewport=requested?.takeIf{supported(it.width,it.height,negotiatedLimit)!=null}
-                if(requested!=null && viewport==null)BridgeStore.log(id,"Requested canvas unsupported by AVC encoder; using negotiated full screen")
+                val viewport=requested?.resolve(CanvasSize(activeScreen.width,activeScreen.height),
+                    {size->supported(size.width,size.height,negotiatedLimit)!=null}) {reason->
+                    BridgeStore.log(id,"Canvas fallback: $reason; requested=$requested; composing full /info display")
+                }
                 val hostWidth=viewport?.width?:if(proportional)queriedWidth else activeScreen.width
                 val hostHeight=viewport?.height?:if(proportional)queriedHeight else activeScreen.height
                 if(viewport==null&&!proportional&&format?.containsKey("width")==true&&format.containsKey("height"))BridgeStore.log(id,"${"CarWith encode suggestion "}${queriedWidth}${"x"}${queriedHeight}${" has different aspect ratio from receiver "}${activeScreen.width}${"x"}${activeScreen.height}${"; using receiver dimensions"}")
@@ -812,15 +814,16 @@ class SessionController(
                     "idle-repeat"->if(idleRepeats.getAndIncrement()==0L)BridgeStore.log(id,"still picture: encoder has no output, resending the last frame every second to keep the media stream alive")
                     "idle-repeat-failed"->if(idleRepeatFailures.getAndIncrement()==0L)BridgeStore.log(id,"still-picture resend failed: the frame source cannot resubmit the current frame")
                     "front-surface-on"->BridgeStore.log(id,"encoder front surface established; it resends P frames for still pictures")
-                    "front-surface-off"->BridgeStore.log(id,"encoder front surface not established; frame source feeds the encoder directly")
-                    "front-surface-rejected"->BridgeStore.log(id,"device refused the encoder front surface; frame source feeds the encoder directly")
+                    "front-surface-off","front-surface-rejected"->BridgeStore.log(id,
+                        if(viewport!=null)"Required canvas compositor unavailable; cannot start video"
+                        else "Encoder front surface unavailable; frame source feeds the encoder directly")
                     "front-surface-draw-failed"->BridgeStore.log(id,"drawing into the encoder front surface failed; stopped repeating the log")
                     "backdrop-unavailable"->BridgeStore.log(id,"Wallpaper unavailable; using solid background")
                     else->VideoDiagnosticLog.message(name,value)?.let{BridgeStore.log(id,it)}
                 }},stopSend={air.closeVideo()},
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
-                    frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport!=null)backdrop else null,
+                    frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport?.fullCanvas==false)backdrop else null,
                     keyframeInterval=interval)
                 val v=r.own(makeEncoder(fps));video=v
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")

@@ -15,7 +15,7 @@ class BoxProjectionTest {
         assertEquals(Stage.SETUP,SessionState(stage=Stage.PAIR).enterPhase(Stage.SETUP).stage)
     }
     @Test fun templateTouchInvertsViewportAndRejectsMargins(){
-        val v=CastViewport()
+        val v=CastViewport(3082,814,2400,720,340,0)
         assertEquals(0,v.bottom)
         fun map(x:Float,y:Float)=v.map(TouchSample(true,x,y),3082,814)
         assertEquals(TouchSample(true,0f,0f),map(340f,94f))
@@ -25,10 +25,37 @@ class BoxProjectionTest {
         assertEquals(1200.5f,scaled.x,0.01f);assertEquals(312.5f,scaled.y,0.01f);assertFalse(scaled.pressed)
     }
     @Test fun rejectsInvalidRectAndSupportsFullCanvas(){
-        assertThrows(IllegalArgumentException::class.java){CastViewport(left=684)}
-        assertThrows(IllegalArgumentException::class.java){CastViewport(top=95)}
+        assertThrows(IllegalArgumentException::class.java){CastViewport(3082,814,2400,720,684,0)}
+        assertThrows(IllegalArgumentException::class.java){CastViewport(3082,814,2400,720,340,95)}
         val v=CastViewport(1280,720,1280,720,0,0)
         assertEquals(TouchSample(false,1279f,719f),v.map(TouchSample(false,639f,359f),640,360))
+    }
+    @Test fun automaticAndPartialLayoutsResolveAfreshPerDisplay(){
+        fun CanvasLayout.at(w:Int,h:Int)=resolve(CanvasSize(w,h),{true}){fail(it)}
+        val auto=CanvasLayout()
+        assertEquals(CastViewport(1920,720,1920,720,0,0),auto.at(1920,720))
+        assertEquals(CastViewport(1440,540,1440,540,0,0),auto.at(1440,540))
+        assertEquals(CastViewport(1920,720,1280,480,31,17),
+            CanvasLayout(content=CanvasSize(1280,480),left=31,bottom=17).at(1920,720))
+        assertEquals(CastViewport(1920,720,1280,480,31,17),
+            CanvasLayout(canvas=CanvasSize(1920,720),left=31,bottom=17).at(1280,480))
+    }
+    @Test fun customLayoutOnSmallerReceiverOrUnsupportedEncoderStillComposesReceiverSize(){
+        val screen=CanvasSize(1280,720)
+        val full=CastViewport(1280,720,1280,720,0,0)
+        for(layout in listOf(CanvasLayout(content=CanvasSize(1440,720)),CanvasLayout(canvas=CanvasSize(1920,1080)))){
+            var logged=false
+            assertEquals(full,layout.resolve(screen,{false}){logged=true})
+            assertTrue(logged)
+        }
+    }
+    @Test fun bottomLeftPlacementAndAndroidTouchAgreeAtAllEdges(){
+        val v=CastViewport(1920,1080,1280,720,151,81)
+        fun at(x:Int,y:Int)=v.map(TouchSample(true,x.toFloat(),y.toFloat()),1920,1080)
+        assertEquals(TouchSample(true,0f,0f),at(151,279))
+        assertEquals(TouchSample(true,1279f,719f),at(1430,998))
+        assertNull(at(151,278));assertNull(at(1430,999))
+        assertNull(at(150,279));assertNull(at(1431,998))
     }
     @Test fun subscriptionEndAndSyntheticEventsCannotResurrectCard(){
         val h=HostGuidance()
