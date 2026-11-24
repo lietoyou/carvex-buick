@@ -6,9 +6,15 @@ import android.graphics.Color
 import android.content.ContentValues
 import android.os.Environment
 import android.provider.MediaStore
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.iamr0s.carvex.session.CastViewport
+import io.github.iamr0s.carvex.ui.page.drawWallpaperPreview
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -17,6 +23,29 @@ import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class WallpaperPixelsTest {
+    @Test fun previewNeverPaintsOverTheToolbarOrOutsideItsBounds() {
+        val screen = Bitmap.createBitmap(24, 20, Bitmap.Config.ARGB_8888)
+        val image = Bitmap.createBitmap(16, 4, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.GREEN) }
+        val view = CastViewport(16, 4, 4, 4, 2, 0)
+        val sheet = Sheet(mode = Placement.FREE, zoom = 363, dx = -166, dy = -410)
+        try {
+            for ((enabled, corrected) in listOf(true to null, true to image, false to null)) {
+                screen.eraseColor(Color.MAGENTA)
+                val canvas = Canvas(screen).apply { translate(4f, 6f) }
+                val parentClip = canvas.clipBounds
+                CanvasDrawScope().draw(Density(1f), LayoutDirection.Ltr, ComposeCanvas(canvas), Size(16f, 8f)) {
+                    drawWallpaperPreview(view, sheet, enabled, Photo(image, 16, 4), corrected, Color.BLUE, Color.WHITE)
+                }
+                assertEquals(parentClip, canvas.clipBounds)
+                for (y in 0 until screen.height) for (x in 0 until screen.width) {
+                    if (x !in 4..19 || y !in 6..13) assertEquals("outside preview at $x,$y", Color.MAGENTA, screen.getPixel(x, y))
+                }
+                assertEquals(Color.BLUE, screen.getPixel(16, 6)) // letterbox, inside the preview
+                assertEquals(if (corrected != null) Color.GREEN else PAPER_BASE or Color.BLACK, screen.getPixel(16, 9))
+            }
+        } finally { screen.recycle(); image.recycle() }
+    }
+
     @Test fun selectedImageCanBeReopenedWithItsOriginalDimensionsAndFileDetails() {
         val context=InstrumentationRegistry.getInstrumentation().targetContext
         val store=Wallpapers(context)

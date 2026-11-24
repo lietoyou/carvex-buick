@@ -5,6 +5,7 @@ import android.net.Uri
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Bitmap
 import android.text.format.Formatter
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -24,6 +25,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
@@ -34,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Dp
+import androidx.core.graphics.withClip
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.BoxProjectionPrefs
@@ -326,21 +329,29 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
                 drag+=delta/minOf(size.width.toFloat()/view.width,size.height.toFloat()/view.height)
             }
         }) {
-        val scale=minOf(size.width/view.width,size.height/view.height)
-        if(scale<=0) return@Canvas
-        val c=drawContext.canvas.nativeCanvas
-        c.drawColor(matte)
-        val restore=c.save()
-        try {
-            c.translate((size.width-view.width*scale)/2,(size.height-view.height*scale)/2)
-            c.scale(scale,scale)
-            c.clipRect(0f,0f,view.width.toFloat(),view.height.toFloat())
-            if(corrected==null) paintWallpaper(c,view,placed,enabled,pic)
-            else c.drawBitmap(corrected,null,android.graphics.Rect(0,0,view.width,view.height),
-                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
-            val box=view.cropBox()
-            val pen=android.graphics.Paint().apply { color=border;style=android.graphics.Paint.Style.STROKE;strokeWidth=2.dp.toPx()/scale }
-            c.drawRect(box.x.toFloat(),box.y.toFloat(),(box.x+box.w).toFloat(),(box.y+box.h).toFloat(),pen)
-        } finally { c.restoreToCount(restore) }
+        drawWallpaperPreview(view, placed, enabled, pic, corrected, matte, border)
+    }
+}
+
+internal fun DrawScope.drawWallpaperPreview(view: CastViewport, placed: Sheet, enabled: Boolean,
+                                           pic: Photo?, corrected: Bitmap?, matte: Int, border: Int) {
+    val scale = minOf(size.width / view.width, size.height / view.height)
+    if (scale <= 0) return
+    // drawColor fills the native canvas's current clip, not the Compose node's layout bounds.
+    drawContext.canvas.nativeCanvas.withClip(0f, 0f, size.width, size.height) {
+        drawColor(matte)
+        translate((size.width - view.width * scale) / 2, (size.height - view.height * scale) / 2)
+        scale(scale, scale)
+        clipRect(0f, 0f, view.width.toFloat(), view.height.toFloat())
+        if (corrected == null) paintWallpaper(this, view, placed, enabled, pic)
+        else drawBitmap(corrected, null, android.graphics.Rect(0, 0, view.width, view.height),
+            android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
+        val box = view.cropBox()
+        val pen = android.graphics.Paint().apply {
+            color = border
+            style = android.graphics.Paint.Style.STROKE
+            strokeWidth = 2.dp.toPx() / scale
+        }
+        drawRect(box.x.toFloat(), box.y.toFloat(), (box.x + box.w).toFloat(), (box.y + box.h).toFloat(), pen)
     }
 }
