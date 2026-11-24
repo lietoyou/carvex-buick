@@ -14,9 +14,15 @@ class WallpaperTest {
         val two=old.withSheet(1,Sheet(uri="content://example/new",mode=Placement.FREE,dx=21))
         assertEquals(old.sheets[0],two.sheets[0])
         assertEquals(21,two.sheets[1].dx)
-        assertEquals(100,two.sheets[1].opacity)
-        assertNull(two.exportOpacity)
-        assertEquals(two.sheets,two.copy(exportOpacity=25).sheets)
+    }
+
+    @Test fun retiredOpacitySettingsHaveNoEffectOnEitherSlotOrExport() {
+        val slots=mapOf("wallpaper" to "content://gallery/a","wallpaper2" to "content://files/b",
+            "paperMode1" to "SOLID","paperColor1" to 0x123456,"paperManual" to 1)
+        val restored=Wallpapers.from(slots+mapOf("paperAlpha0" to 0,"paperAlpha1" to 35,"paperExport" to 0))
+        assertEquals(Wallpapers.from(slots),restored)
+        assertEquals(0x123456,restored.sheets[1].rgb)
+        assertEquals(1,restored.manual)
     }
 
     @Test fun geometryUsesOriginalPixelsAndClampsCoveredEdges() {

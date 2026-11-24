@@ -1,10 +1,18 @@
 package io.github.iamr0s.carvex.ui.page
 
 import android.widget.Toast
+import android.net.Uri
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.text.format.Formatter
+import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
@@ -22,33 +30,33 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalResources
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.R
+import io.github.iamr0s.carvex.BoxProjectionPrefs
 import io.github.iamr0s.carvex.session.CanvasLayout
 import io.github.iamr0s.carvex.session.CastViewport
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.ui.component.*
+import io.github.iamr0s.carvex.ui.tool.LocalAppInsets
+import io.github.iamr0s.carvex.ui.tool.toPaddingValues
 import io.github.iamr0s.carvex.wallpaper.*
 import kotlinx.coroutines.*
 import java.util.Locale
 import kotlin.math.*
 
 @Composable
-internal fun WallpaperSettings(layout: CanvasLayout) {
+internal fun WallpaperSettings(onBack: () -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { Wallpapers(context) }
     var book by remember(store) { mutableStateOf(store.read()) }
-    var expanded by rememberSaveable { mutableStateOf(false) }
+    val layout = remember(context) { BoxProjectionPrefs(context).read() }
     val change: (WallpaperBook) -> Unit = { if (it != book) { store.save(it); book = it } }
-    SectionLabel(stringResource(R.string.paper_title))
-    Panel {
-        SwitchRow(stringResource(R.string.paper_enabled),book.enabled) { change(book.copy(enabled=it)) }
-        TextButton(onClick={ expanded = !expanded }, modifier=Modifier.padding(horizontal=8.dp)) {
-            Icon(if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,null)
-            Text(stringResource(R.string.paper_edit))
-        }
-        if (expanded) WallpaperEditor(store,book,layout,change)
+    Column(Modifier.fillMaxSize().padding(LocalAppInsets.current.content.toPaddingValues())) {
+        ScreenTitle(stringResource(R.string.paper_title), onBack)
+        WallpaperEditor(store,book,layout,change)
     }
 }
 
@@ -71,10 +79,14 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
         CastViewport(w,h,layout.content?.width ?: w-x,layout.content?.height ?: h-y,x,y)
     }
     val preview = view ?: reference
-    val pic by produceState<Photo?>(null,sheet.uri,book.enabled,sheet.mode==Placement.SOLID) {
-        value=null
-        if (book.enabled && sheet.mode!=Placement.SOLID) value=withContext(Dispatchers.IO){store.photo(sheet.uri,1200)}
+    val image by key(sheet.uri) {
+        produceState<Pair<Photo?, ImageFile?>?>(null) {
+            sheet.uri?.let { uri ->
+                value=withContext(Dispatchers.IO){ store.photo(uri,1200) to store.fileInfo(uri) }
+            }
+        }
     }
+    val pic=image?.first
     fun set(s: Sheet) {
         val adjusted = pic?.takeIf { s.uri==sheet.uri }?.let {
             s.clampOffset(preview.width,preview.height,it.originalW,it.originalH)
@@ -82,46 +94,95 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
         change(book.withSheet(slot,adjusted))
     }
     var pickSlot by rememberSaveable { mutableIntStateOf(slot) }
-    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null && store.retain(uri)) change(book.withSheet(pickSlot,book.sheets[pickSlot].copy(uri=uri.toString())))
-        else if (uri != null) Toast.makeText(context,R.string.box_wallpaper_failed,Toast.LENGTH_SHORT).show()
-    }
-    val movable = book.enabled && (sheet.mode == Placement.FREE || sheet.mode == Placement.COVER)
-    var step by rememberSaveable { mutableIntStateOf(1) }
     val scope = rememberCoroutineScope()
+    var importing by remember { mutableStateOf(false) }
+    val picked: (Uri?) -> Unit = { uri ->
+        if (uri != null) {
+            val target=pickSlot
+            importing=true
+            scope.launch {
+                val owner=currentCoroutineContext()
+                try {
+                    withContext(NonCancellable) {
+                        val id=withContext(Dispatchers.IO) { store.importPhoto(uri) }
+                        if (!owner.isActive) {
+                            if(id!=null) store.releaseIfUnused(id)
+                        } else if (id!=null) {
+                            val latest=store.read()
+                            val old=latest.sheets[target]
+                            val pose=if(old.mode==Placement.SOLID) store.switchMode(target,old,Placement.STRETCH) else old
+                            change(latest.withSheet(target,pose.copy(uri=id)))
+                        } else Toast.makeText(context,R.string.box_wallpaper_failed,Toast.LENGTH_SHORT).show()
+                    }
+                } finally { importing=false }
+            }
+        }
+    }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument(), picked)
+    val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia(), picked)
+    val legacyGallery = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) {
+        if(it.resultCode==Activity.RESULT_OK) picked(it.data?.data)
+    }
+    val movable = book.enabled && pic!=null && (sheet.mode == Placement.FREE || sheet.mode == Placement.COVER)
+    var step by rememberSaveable { mutableIntStateOf(1) }
     var exporting by remember { mutableStateOf(false) }
     val slots = listOf(stringResource(R.string.paper_one),stringResource(R.string.paper_two))
     var tuneExport by rememberSaveable(slot) { mutableStateOf<Boolean?>(null) }
     tuneExport?.let { export ->
         key(slot,export) {
-            WallpaperTuningDialog(preview,sheet,pic,book.enabled,if(export) book.exportOpacity ?: sheet.opacity else sheet.opacity,
+            WallpaperTuningDialog(preview,sheet,pic,book.enabled,
                 export,onDismiss={tuneExport=null}) { tone ->
                 change(book.withSheet(slot,if(export) sheet.copy(exportTone=tone) else sheet.copy(liveTone=tone)))
                 tuneExport=null
             }
         }
     }
-    Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,bottom=16.dp),
-        verticalArrangement=Arrangement.spacedBy(8.dp)) {
+    val modes=listOf(R.string.paper_free,R.string.paper_cover,R.string.paper_stretch,R.string.paper_solid).map { stringResource(it) }
+    PinnedWallpaperEditor(header={ previewHeight ->
+        Box(Modifier.fillMaxWidth().height(previewHeight),contentAlignment=Alignment.Center) {
+            key(slot,sheet.uri) { Preview(pic,preview,sheet,book.enabled,movable) { x,y -> set(sheet.copy(dx=x,dy=y)) } }
+        }
+        val detail=buildList {
+            add(modes[sheet.mode.ordinal])
+            if(pic!=null) {
+                add("${pic.originalW} × ${pic.originalH} px")
+                pic.mime?.substringAfter('/')?.uppercase(Locale.ROOT)?.let(::add)
+                image?.second?.bytes?.let { add(Formatter.formatShortFileSize(context,it)) }
+            }
+        }.joinToString(" · ")
+        val name=image?.second?.name ?: stringResource(when {
+            sheet.uri==null && sheet.mode==Placement.SOLID -> R.string.paper_solid
+            sheet.uri==null -> R.string.paper_empty
+            image==null -> R.string.paper_loading
+            pic==null -> R.string.paper_unavailable
+            else -> R.string.box_wallpaper
+        })
+        Text("${slots[slot]} · $name",style=MaterialTheme.typography.labelLarge,maxLines=1,overflow=TextOverflow.Ellipsis)
+        Text(if(sheet.uri!=null && image!=null && pic==null) stringResource(R.string.paper_unavailable) else detail,
+            style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+        if (movable) Text("${sheet.zoom}%    X: ${sheet.dx} px    Y: ${sheet.dy} px",
+            style=MaterialTheme.typography.bodySmall,maxLines=1,overflow=TextOverflow.Ellipsis)
+    }) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
             slots.forEachIndexed { i,title ->
                 SegmentedButton(i==slot,{ change(book.copy(manual=i)) },SegmentedButtonDefaults.itemShape(i,2)) { Text(title) }
             }
         }
-        key(slot) {
-            Preview(pic,preview,sheet,book.enabled,movable) { x,y -> set(sheet.copy(dx=x,dy=y)) }
-        }
-        Text(if (view==null) stringResource(R.string.paper_reference) else
-            stringResource(R.string.paper_geometry,view.width,view.height,view.inputWidth,view.inputHeight,view.left,view.bottom),
-            style=MaterialTheme.typography.bodySmall)
         FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp)) {
-            OutlinedButton(onClick={ pickSlot=slot; picker.launch(arrayOf("image/*")) }) {
-                Icon(Icons.Default.PhotoLibrary,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.box_wallpaper))
+            OutlinedButton(enabled=!importing,onClick={
+                pickSlot=slot
+                if(ActivityResultContracts.PickVisualMedia.isPhotoPickerAvailable(context))
+                    gallery.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+                else try { legacyGallery.launch(Intent(Intent.ACTION_PICK).setType("image/*")) }
+                catch(_:ActivityNotFoundException) { files.launch(arrayOf("image/*")) }
+            }) {
+                Icon(Icons.Default.PhotoLibrary,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_gallery))
             }
-            TextButton(onClick={set(sheet.copy(uri=null))},enabled=sheet.uri!=null) { Text(stringResource(R.string.box_default_wallpaper)) }
+            OutlinedButton(enabled=!importing,onClick={ pickSlot=slot; files.launch(arrayOf("image/*")) }) {
+                Icon(Icons.Default.FolderOpen,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_files))
+            }
         }
-        Choices(stringResource(R.string.paper_place), sheet.mode.ordinal, listOf(R.string.paper_free,R.string.paper_cover,
-            R.string.paper_stretch,R.string.paper_solid).map { stringResource(it) }) { set(store.switchMode(slot,sheet,Placement.entries[it])) }
+        Choices(stringResource(R.string.paper_place), sheet.mode.ordinal, modes) { set(store.switchMode(slot,sheet,Placement.entries[it])) }
         if (movable) {
             Percent(R.string.paper_zoom,sheet.zoom,10..400) { set(sheet.copy(zoom=it)) }
             FlowRow(verticalArrangement=Arrangement.Center) {
@@ -138,23 +199,25 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
             Choices(stringResource(R.string.paper_snap),sheet.corner?.let { it.ordinal+1 } ?: 0,corners) { i ->
                 set(if(i==0) sheet.copy(corner=null,dx=0,dy=0) else sheet.snap(Corner.entries[i-1]))
             }
-            Text("X: ${sheet.dx} px    Y: ${sheet.dy} px",style=MaterialTheme.typography.bodySmall)
         }
-        var color by rememberSaveable(slot,sheet.rgb) { mutableStateOf("%06X".format(Locale.ROOT,sheet.rgb)) }
-        OutlinedTextField(color,{ raw ->
-            val hex=raw.removePrefix("#").uppercase(Locale.ROOT)
-            if(hex.length<=6 && hex.all{it in "0123456789ABCDEF"}) {
-                color=hex
-                if(hex.length==6) set(sheet.copy(rgb=hex.toInt(16)))
-            }
-        },label={Text(stringResource(R.string.paper_color))},prefix={Text("#")},singleLine=true,
-            leadingIcon={Icon(Icons.Default.Circle,null,tint=androidx.compose.ui.graphics.Color(sheet.rgb or 0xff000000.toInt()))},
-            isError=color.length!=6,modifier=Modifier.fillMaxWidth())
-        Percent(R.string.paper_alpha,sheet.opacity) { set(sheet.copy(opacity=it)) }
-        OutlinedButton(onClick={tuneExport=false},enabled=book.enabled) {
+        if(sheet.mode==Placement.SOLID) {
+            var color by rememberSaveable(slot,sheet.rgb) { mutableStateOf("%06X".format(Locale.ROOT,sheet.rgb)) }
+            OutlinedTextField(color,{ raw ->
+                val hex=raw.removePrefix("#").uppercase(Locale.ROOT)
+                if(hex.length<=6 && hex.all{it in "0123456789ABCDEF"}) {
+                    color=hex
+                    if(hex.length==6) set(sheet.copy(rgb=hex.toInt(16)))
+                }
+            },label={Text(stringResource(R.string.paper_color))},prefix={Text("#")},singleLine=true,
+                leadingIcon={Icon(Icons.Default.Circle,null,tint=androidx.compose.ui.graphics.Color(sheet.rgb or 0xff000000.toInt()))},
+                isError=color.length!=6,modifier=Modifier.fillMaxWidth())
+        }
+        val hasPaper=book.enabled && (sheet.mode==Placement.SOLID || pic!=null)
+        OutlinedButton(onClick={tuneExport=false},enabled=hasPaper) {
             Icon(Icons.Default.Tune,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_grade_live))
         }
         HorizontalDivider()
+        SwitchRow(stringResource(R.string.paper_enabled),book.enabled) { change(book.copy(enabled=it)) }
         Choices(stringResource(R.string.paper_switch),book.rotation.ordinal,listOf(R.string.paper_manual,R.string.paper_timer,
             R.string.paper_solar).map { stringResource(it) }) { change(book.copy(rotation=Rotation.entries[it])) }
         when(book.rotation) {
@@ -180,19 +243,18 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
             Rotation.MANUAL -> Unit
         }
         HorizontalDivider()
-        SwitchRow(stringResource(R.string.paper_export_link),book.exportOpacity==null) {
-            change(book.copy(exportOpacity=if(it) null else sheet.opacity))
-        }
-        book.exportOpacity?.let { value -> Percent(R.string.paper_export_alpha,value) {change(book.copy(exportOpacity=it))} }
-        OutlinedButton(onClick={tuneExport=true},enabled=book.enabled && view!=null) {
+        Text(if (view==null) stringResource(R.string.paper_reference) else
+            stringResource(R.string.paper_geometry,view.width,view.height,view.inputWidth,view.inputHeight,view.left,view.bottom),
+            style=MaterialTheme.typography.bodySmall)
+        OutlinedButton(onClick={tuneExport=true},enabled=hasPaper && view!=null) {
             Icon(Icons.Default.Tune,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_grade_export))
         }
-        Button(enabled=view!=null && !exporting,onClick={
+        Button(enabled=hasPaper && view!=null && !exporting,onClick={
             if(view!=null) {
                 exporting=true
                 scope.launch {
                     try {
-                        val name=withContext(Dispatchers.IO){ store.export(view,sheet,book.enabled,book.exportOpacity ?: sheet.opacity) }
+                        val name=withContext(Dispatchers.IO){ store.export(view,sheet,book.enabled) }
                         Toast.makeText(context,resources.getString(R.string.paper_exported,name),Toast.LENGTH_LONG).show()
                     } catch(e:CancellationException){throw e}
                     catch(_:Exception){Toast.makeText(context,R.string.paper_export_fail,Toast.LENGTH_LONG).show()}
@@ -201,6 +263,19 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
                 }
             }
         }) { Icon(Icons.Default.SaveAlt,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_export)) }
+    }
+}
+
+@Composable
+private fun PinnedWallpaperEditor(header: @Composable (Dp) -> Unit, menu: @Composable ColumnScope.() -> Unit) {
+    BoxWithConstraints(Modifier.fillMaxSize().padding(horizontal=16.dp)) {
+        val previewHeight=(maxHeight*.28f).coerceAtMost(220.dp)
+        Column(Modifier.fillMaxSize()) {
+            header(previewHeight)
+            HorizontalDivider(Modifier.padding(top=4.dp))
+            Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(vertical=8.dp),
+                verticalArrangement=Arrangement.spacedBy(8.dp),content=menu)
+        }
     }
 }
 
@@ -234,8 +309,8 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
     val border=MaterialTheme.colorScheme.primary.toArgb()
     val matte=MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
     val placed=sheet.copy(dx=sheet.dx+drag.x.roundToInt(),dy=sheet.dy+drag.y.roundToInt())
-    val corrected=if(enabled && sheet.liveTone.active) paperPreview(view,placed,pic,true,sheet.opacity,false) else null
-    Canvas(Modifier.fillMaxWidth().heightIn(min=84.dp,max=230.dp).aspectRatio(view.width.toFloat()/view.height)
+    val corrected=if(enabled && sheet.liveTone.active) paperPreview(view,placed,pic,true,false) else null
+    Canvas(Modifier.fillMaxSize()
         .pointerInput(view,sheet.dx,sheet.dy,movable) {
             if(movable) detectDragGestures(onDragStart={drag=Offset.Zero},onDragCancel={drag=Offset.Zero},
                 onDragEnd={moved((sheet.dx+drag.x.roundToInt()).coerceIn(-65536,65536),
@@ -253,7 +328,7 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
             c.translate((size.width-view.width*scale)/2,(size.height-view.height*scale)/2)
             c.scale(scale,scale)
             c.clipRect(0f,0f,view.width.toFloat(),view.height.toFloat())
-            if(corrected==null) paintWallpaper(c,view,placed,enabled,pic,sheet.opacity)
+            if(corrected==null) paintWallpaper(c,view,placed,enabled,pic)
             else c.drawBitmap(corrected,null,android.graphics.Rect(0,0,view.width,view.height),
                 android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
             val box=view.cropBox()

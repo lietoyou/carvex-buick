@@ -67,6 +67,7 @@ import io.github.iamr0s.carvex.ui.page.DeviceInfoPage
 import io.github.iamr0s.carvex.ui.page.DevicesPage
 import io.github.iamr0s.carvex.ui.page.LogPage
 import io.github.iamr0s.carvex.ui.page.SettingsPage
+import io.github.iamr0s.carvex.ui.page.WallpaperSettings
 import io.github.iamr0s.carvex.ui.tool.AppInsets
 import io.github.iamr0s.carvex.ui.tool.ProvideAppInsets
 import io.github.iamr0s.carvex.ui.tool.exclude
@@ -77,18 +78,19 @@ import kotlinx.coroutines.launch
 
 /** Every screen the app can show. Manage and Logs are "detail" pages pushed on top of a tab. */
 enum class Dest {
-    Devices, Settings, Manage, Logs;
+    Devices, Settings, Manage, Logs, Wallpaper;
 
-    val isDetail: Boolean get() = this == Manage || this == Logs
+    val isDetail: Boolean get() = this == Manage || this == Logs || this == Wallpaper
 
     /** Which tab (rail / bottom bar item) this destination belongs to. */
-    val tab: Dest get() = if (this == Dest.Settings || this == Dest.Logs) Dest.Settings else Dest.Devices
+    val tab: Dest get() = if (this == Settings || this == Logs || this == Wallpaper) Settings else Devices
 }
 
 /** Navigation callbacks handed to the screens. */
 class Nav(
     val openManage: () -> Unit,
     val openLogs: () -> Unit,
+    val openWallpaper: () -> Unit,
     val back: () -> Unit,
     val askMethod: (deviceId: Int, change: Boolean) -> Unit,
 )
@@ -150,7 +152,7 @@ fun MainScreen(vm: DeviceViewModel) {
     // Activity 1.13 dispatches this callback for both the edge swipe and the
     // ordinary back button. Collecting the progress keeps the detail page
     // moving with the user's finger; cancellation restores it in place.
-    PredictiveBackHandler(enabled = !wide && dest.isDetail) { progress ->
+    PredictiveBackHandler(enabled = (!wide && dest.isDetail) || dest == Dest.Wallpaper) { progress ->
         var committed = false
         try {
             progress.collect { event -> backProgress.snapTo(event.progress) }
@@ -174,6 +176,7 @@ fun MainScreen(vm: DeviceViewModel) {
         Nav(
             openManage = { dest = Dest.Manage },
             openLogs = { dest = Dest.Logs },
+            openWallpaper = { dest = Dest.Wallpaper },
             back = { goBack() },
             askMethod = { id, change -> chooser = Chooser(id, change) },
         )
@@ -236,6 +239,10 @@ fun MainScreen(vm: DeviceViewModel) {
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_settings)) },
                     )
+                }
+                if (dest == Dest.Wallpaper) {
+                    ProvideAppInsets(appInsets.copy(content = appInsets.detail)) { WallpaperSettings(nav.back) }
+                    return@Row
                 }
                 Box(Modifier.width(400.dp).fillMaxHeight()) {
                     ProvideAppInsets(appInsets.copy(content = appInsets.middle)) {
@@ -332,6 +339,7 @@ private fun Page(d: Dest, state: UiState, vm: DeviceViewModel, nav: Nav) {
         Dest.Settings -> SettingsPage(state, vm, nav)
         Dest.Manage -> DeviceInfoPage(state, vm, nav, showBack = true)
         Dest.Logs -> LogPage(state, vm, nav, showBack = true)
+        Dest.Wallpaper -> WallpaperSettings(nav.back)
     }
 }
 

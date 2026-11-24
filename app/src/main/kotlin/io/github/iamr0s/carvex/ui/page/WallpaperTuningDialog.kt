@@ -29,11 +29,11 @@ import kotlinx.coroutines.withContext
 import kotlin.math.*
 
 private data class PreviewSpec(val view:CastViewport,val sheet:Sheet,val pic:Photo?,val enabled:Boolean,
-                               val opacity:Int,val export:Boolean)
+                               val export:Boolean)
 
 @Composable
-internal fun paperPreview(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boolean,opacity:Int,export:Boolean):Bitmap? {
-    val spec by rememberUpdatedState(PreviewSpec(view,sheet,pic,enabled,opacity,export))
+internal fun paperPreview(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boolean,export:Boolean):Bitmap? {
+    val spec by rememberUpdatedState(PreviewSpec(view,sheet,pic,enabled,export))
     return produceState<Bitmap?>(null) {
         // At most one small render in flight; intermediate slider/drag positions can be discarded.
         snapshotFlow { spec }.conflate().collect { p ->
@@ -41,7 +41,7 @@ internal fun paperPreview(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boole
                 val area=if(p.export) p.view.cropBox() else Box(0,0,p.view.width,p.view.height)
                 val scale=min(1.0,900.0/max(area.w,area.h))
                 val job=currentCoroutineContext()
-                renderPaper(p.view,p.sheet,p.enabled,p.pic,p.opacity,p.export,max(1,(area.w*scale).roundToInt()),
+                renderPaper(p.view,p.sheet,p.enabled,p.pic,p.export,max(1,(area.w*scale).roundToInt()),
                     max(1,(area.h*scale).roundToInt())) { job.ensureActive() }
             }
         }
@@ -49,7 +49,7 @@ internal fun paperPreview(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boole
 }
 
 @Composable
-internal fun WallpaperTuningDialog(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boolean,opacity:Int,
+internal fun WallpaperTuningDialog(view:CastViewport,sheet:Sheet,pic:Photo?,enabled:Boolean,
                                    export:Boolean,onDismiss:()->Unit,onSave:(Tone)->Unit) {
     val initial=if(export) sheet.exportTone else sheet.liveTone
     var packed by rememberSaveable { mutableStateOf(initial.pack()) }
@@ -57,7 +57,7 @@ internal fun WallpaperTuningDialog(view:CastViewport,sheet:Sheet,pic:Photo?,enab
     var original by rememberSaveable { mutableStateOf(false) }
     val shown=if(original) Tone.DEFAULT else draft
     val sample=paperPreview(view,if(export) sheet.copy(exportTone=shown) else sheet.copy(liveTone=shown),
-        pic,enabled,opacity,export)
+        pic,enabled,export)
     val labels=stringArrayResource(R.array.paper_tone_controls)
     val edit:(Knob,Int)->Unit={k,value -> packed=draft.with(k,value).pack()}
     Dialog(onDismissRequest=onDismiss,properties=DialogProperties(usePlatformDefaultWidth=false)) {

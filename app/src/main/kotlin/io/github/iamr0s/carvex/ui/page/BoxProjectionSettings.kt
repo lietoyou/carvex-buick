@@ -23,7 +23,7 @@ private fun CanvasLayout.editFields() =
     BoxProjectionPrefs.numbers(this).mapTo(ArrayList<String>(6)) { it?.toString().orEmpty() }
 
 @Composable
-internal fun VideoSizeSettings(onSaved: (CanvasLayout) -> Unit) {
+internal fun VideoSizeSettings() {
     val context = LocalContext.current
     val store = remember(context) { BoxProjectionPrefs(context) }
     var saved by remember(store) { mutableStateOf(store.read()) }
@@ -69,7 +69,6 @@ internal fun VideoSizeSettings(onSaved: (CanvasLayout) -> Unit) {
                     layout?.let {
                         store.save(it)
                         saved = it
-                        onSaved(it)
                         fields = it.editFields()
                         focus.clearFocus()
                     }

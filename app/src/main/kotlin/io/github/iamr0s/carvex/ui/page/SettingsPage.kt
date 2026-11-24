@@ -80,11 +80,14 @@ fun SettingsPage(
     ) {
         ScreenTitle(stringResource(R.string.nav_settings))
         if(io.github.iamr0s.carvex.BuildConfig.FLAVOR=="xiaomi"){
-            val context = androidx.compose.ui.platform.LocalContext.current
-            var layout by remember(context) { mutableStateOf(io.github.iamr0s.carvex.BoxProjectionPrefs(context).read()) }
-            VideoSizeSettings { layout = it }
+            VideoSizeSettings()
             EncodingSettingsPanel()
-            WallpaperSettings(layout)
+            Panel {
+                ListItem(headlineContent = { Text(stringResource(R.string.paper_title)) },
+                    trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = nav.openWallpaper))
+            }
             PhoneMicSettings()
         }
 

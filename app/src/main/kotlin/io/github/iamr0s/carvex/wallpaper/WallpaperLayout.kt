@@ -7,6 +7,7 @@ import java.time.ZoneOffset
 import kotlin.math.*
 
 internal enum class Placement { FREE, COVER, STRETCH, SOLID }
+internal const val PAPER_BASE = 0x0f1115
 internal enum class Rotation { MANUAL, TIMER, SOLAR }
 internal enum class Corner(val right:Boolean,val bottom:Boolean) {
     TOP_LEFT(false,false), TOP_RIGHT(true,false), BOTTOM_LEFT(false,true), BOTTOM_RIGHT(true,true)
@@ -20,7 +21,7 @@ private fun origin(gap:Int, far:Boolean?) = when(far) {
 
 internal data class Sheet(
     val uri: String? = null, val mode: Placement = Placement.STRETCH,
-    val zoom: Int = 100, val dx: Int = 0, val dy: Int = 0, val rgb: Int = 0x0f1115, val opacity: Int = 100,
+    val zoom: Int = 100, val dx: Int = 0, val dy: Int = 0, val rgb: Int = PAPER_BASE,
     val corner: Corner? = null, val liveTone: Tone = Tone.DEFAULT, val exportTone: Tone = Tone.DEFAULT,
 ) {
     fun snap(to:Corner) = copy(corner=to,dx=0,dy=0)
@@ -54,7 +55,7 @@ internal fun CanvasLayout.explicitViewport(): CastViewport? {
 
 internal data class WallpaperBook(
     val enabled: Boolean = true, val sheets: List<Sheet> = listOf(Sheet(), Sheet()),
-    val exportOpacity: Int? = null, val rotation: Rotation = Rotation.MANUAL,
+    val rotation: Rotation = Rotation.MANUAL,
     val manual: Int = 0, val interval: Int = 10, val region: String = "北京", val day: Int = 0,
 ) {
     fun slot(ms: Long): Int = when (rotation) {
