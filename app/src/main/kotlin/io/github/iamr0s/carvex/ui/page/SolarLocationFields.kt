@@ -15,14 +15,22 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.wallpaper.*
 import kotlinx.coroutines.*
 import java.io.IOException
+import java.time.LocalDate
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import java.time.format.FormatStyle
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
@@ -83,6 +91,7 @@ internal fun SolarLocationFields(region: String, onRegion: (String) -> Unit) {
                     imeAction=if(longitude) ImeAction.Next else ImeAction.Done))
         }
     }
+    coordinateFields(longitude=lon,latitude=lat)?.let { SolarTimesReadout(it) }
     Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,
         horizontalArrangement=Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(query,{ query=it.take(128); resetSearch() },label={ Text(stringResource(R.string.paper_place_name)) },
@@ -97,6 +106,37 @@ internal fun SolarLocationFields(region: String, onRegion: (String) -> Unit) {
     if(message!=0) Text(stringResource(message),style=MaterialTheme.typography.bodySmall)
     matches.forEach { match ->
         TextButton(onClick={ applyPoint(match.point) }) { Text(match.name) }
+    }
+}
+
+@Composable
+private fun SolarTimesReadout(point: Coordinates) {
+    fun phoneDay()=ZoneId.systemDefault().let { LocalDate.now(it) to it }
+    val owner=LocalLifecycleOwner.current
+    val day by produceState(phoneDay(),owner) {
+        owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while(isActive) {
+                value=phoneDay()
+                delay(60_000L-Math.floorMod(System.currentTimeMillis(),60_000L))
+            }
+        }
+    }
+    val (date,zone)=day
+    val times=remember(point,date,zone) { point.timesOn(date,zone) }
+    val locale=LocalConfiguration.current.locales[0]
+    val dateText=remember(date,locale) { date.format(DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM).withLocale(locale)) }
+    val clock=remember(zone,locale) { DateTimeFormatter.ofPattern("HH:mm",locale).withZone(zone) }
+    Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(2.dp)) {
+        Text(stringResource(R.string.paper_solar_date,dateText,zone.id),style=MaterialTheme.typography.bodySmall)
+        when(times.polar) {
+            Polar.DAY -> Text(stringResource(R.string.paper_polar_day))
+            Polar.NIGHT -> Text(stringResource(R.string.paper_polar_night))
+            null -> Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+                val none=stringResource(R.string.paper_no_event)
+                Text(stringResource(R.string.paper_sunrise,times.sunrise?.let(clock::format) ?: none),Modifier.weight(1f))
+                Text(stringResource(R.string.paper_sunset,times.sunset?.let(clock::format) ?: none),Modifier.weight(1f))
+            }
+        }
     }
 }
 

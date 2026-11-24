@@ -2,6 +2,8 @@ package io.github.iamr0s.carvex.wallpaper
 
 import io.github.iamr0s.carvex.session.*
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import org.junit.Assert.*
 import org.junit.Test
 
@@ -75,6 +77,37 @@ class WallpaperTest {
         assertEquals(Coordinates(-90.0,180.0),coordinateFields("180","-90"))
         for ((lon,lat) in listOf("181" to "0","0" to "91","-" to "3","3" to "", "NaN" to "0"))
             assertNull(coordinateFields(lon,lat))
+    }
+
+    @Test fun shownEventsFallOnPhoneDateAndMatchBothSwitchMinutes() {
+        val beijing=ZoneId.of("Asia/Shanghai")
+        val ny=ZoneId.of("America/New_York")
+        val summer=LocalDate.of(2026,6,21)
+        for((place,zone,date) in listOf(Triple("北京",beijing,summer),Triple("纽约",ny,LocalDate.of(2026,3,8)),
+            Triple("纽约",ny,LocalDate.of(2026,11,1)),Triple("北京",ny,summer))) {
+            val point=location(place)!!
+            val times=point.timesOn(date,zone)
+            assertNull(times.polar)
+            val rise=times.sunrise!!
+            val set=times.sunset!!
+            assertEquals(date,rise.atZone(zone).toLocalDate())
+            assertEquals(date,set.atZone(zone).toLocalDate())
+            assertFalse(point.daylight(rise.toEpochMilli()-1))
+            assertTrue(point.daylight(rise.toEpochMilli()))
+            assertTrue(point.daylight(set.toEpochMilli()-1))
+            assertFalse(point.daylight(set.toEpochMilli()))
+        }
+        val summerTimes=location("北京")!!.timesOn(summer,beijing)
+        assertEquals(4,summerTimes.sunrise!!.atZone(beijing).hour)
+        assertEquals(19,summerTimes.sunset!!.atZone(beijing).hour)
+        assertEquals(summer.minusDays(1),summerTimes.sunrise.atZone(ZoneId.of("UTC")).toLocalDate())
+    }
+
+    @Test fun polarDaysHaveExplicitStatusInsteadOfInventedTimes() {
+        val summer=LocalDate.of(2026,6,21)
+        val zone=ZoneId.of("Asia/Shanghai")
+        assertEquals(SolarTimes(null,null,Polar.DAY),Coordinates(89.0,0.0).timesOn(summer,zone))
+        assertEquals(SolarTimes(null,null,Polar.NIGHT),Coordinates(-89.0,0.0).timesOn(summer,zone))
     }
 
     @Test fun localSearchCanFillBothFieldsAndDisambiguatePartialNames() {

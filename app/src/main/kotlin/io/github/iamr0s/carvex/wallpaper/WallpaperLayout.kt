@@ -3,6 +3,8 @@ package io.github.iamr0s.carvex.wallpaper
 import io.github.iamr0s.carvex.session.CanvasLayout
 import io.github.iamr0s.carvex.session.CastViewport
 import java.time.Instant
+import java.time.LocalDate
+import java.time.ZoneId
 import java.time.ZoneOffset
 import kotlin.math.*
 
@@ -66,24 +68,44 @@ internal data class WallpaperBook(
     fun withSheet(index: Int, sheet: Sheet) = copy(sheets = sheets.mapIndexed { i, old -> if (i == index) sheet else old })
 }
 
+internal enum class Polar { DAY, NIGHT }
+internal data class SolarTimes(val sunrise: Instant?, val sunset: Instant?, val polar: Polar?)
+
 internal data class Coordinates(val lat: Double, val lon: Double) {
     fun storedRegion() = "$lat,$lon"
-    fun daylight(ms: Long): Boolean {
-        val utc = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC)
-        val a = 2 * PI / 365 * (utc.dayOfYear - 0.5)
+    private fun utcTimes(date: LocalDate): SolarTimes {
+        val a = 2 * PI / 365 * (date.dayOfYear - 0.5)
         val equation = 229.18 * (0.000075 + 0.001868*cos(a) - 0.032077*sin(a) -
             0.014615*cos(2*a) - 0.040849*sin(2*a))
         val dec = 0.006918 - 0.399912*cos(a) + 0.070257*sin(a) - 0.006758*cos(2*a) +
             0.000907*sin(2*a) - 0.002697*cos(3*a) + 0.00148*sin(3*a)
         val latitude = Math.toRadians(lat)
         val c = cos(Math.toRadians(90.833)) / (cos(latitude) * cos(dec)) - tan(latitude)*tan(dec)
-        if (c !in -1.0..1.0) return true // BOX OFF uses the day slot for both polar cases.
+        if (c !in -1.0..1.0) return SolarTimes(null,null,if(c < -1.0) Polar.DAY else Polar.NIGHT)
         val span = 4 * Math.toDegrees(acos(c))
         val noon = 720 - 4*lon - equation
-        val rise = Math.floorMod((noon - span).roundToInt(), 1440)
-        val set = Math.floorMod((noon + span).roundToInt(), 1440)
-        val now = utc.hour*60 + utc.minute
-        return if (rise <= set) now in rise until set else now >= rise || now < set
+        val midnight=date.atStartOfDay().toInstant(ZoneOffset.UTC)
+        fun event(minutes:Double)=midnight.plusSeconds(60L*Math.floorMod(minutes.roundToInt(),1440))
+        return SolarTimes(event(noon-span),event(noon+span),null)
+    }
+
+    fun daylight(ms: Long): Boolean {
+        val now=Instant.ofEpochMilli(ms)
+        val times=utcTimes(now.atZone(ZoneOffset.UTC).toLocalDate())
+        val rise=times.sunrise ?: return true // BOX OFF uses the day slot for both polar cases.
+        val set=checkNotNull(times.sunset)
+        return if(rise<=set) now>=rise && now<set else now>=rise || now<set
+    }
+
+    /** A phone-calendar day can include events from two different UTC dates. */
+    fun timesOn(date: LocalDate, zone: ZoneId): SolarTimes {
+        val start=date.atStartOfDay(zone).toInstant()
+        val end=date.plusDays(1).atStartOfDay(zone).toInstant()
+        val first=start.atZone(ZoneOffset.UTC).toLocalDate()
+        val last=end.minusNanos(1).atZone(ZoneOffset.UTC).toLocalDate()
+        val days=generateSequence(first) { it.plusDays(1) }.takeWhile { it<=last }.map(::utcTimes).toList()
+        fun event(select:(SolarTimes)->Instant?)=days.mapNotNull(select).firstOrNull { it>=start && it<end }
+        return SolarTimes(event { it.sunrise },event { it.sunset },days.map { it.polar }.distinct().singleOrNull())
     }
 }
 

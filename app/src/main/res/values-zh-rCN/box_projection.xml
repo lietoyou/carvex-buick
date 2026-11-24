@@ -31,6 +31,11 @@
     <string name="paper_place_name">城市或地名</string><string name="paper_search">搜索地点</string>
     <string name="paper_no_place">未找到地点，可换个地名或手动输入坐标。</string>
     <string name="paper_search_unavailable">地点查询暂不可用，可手动输入坐标。</string>
+    <string name="paper_solar_date">%1$s · 手机时区：%2$s</string>
+    <string name="paper_sunrise">预计日出 %1$s</string><string name="paper_sunset">预计日落 %1$s</string>
+    <string name="paper_no_event">今日无</string>
+    <string name="paper_polar_day">极昼，今日无日出日落</string>
+    <string name="paper_polar_night">极夜，今日无日出日落</string>
     <string name="paper_day">白天使用</string><string name="paper_export">导出 CarWith 壁纸</string>
     <string name="paper_exported">已存入 Pictures/BOXOFF/%1$s，请在 CarWith 壁纸中选择。</string>
     <string name="paper_export_fail">导出失败，请检查存储空间及画布尺寸。</string>

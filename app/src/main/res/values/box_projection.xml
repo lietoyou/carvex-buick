@@ -31,6 +31,11 @@
     <string name="paper_place_name">City or place name</string><string name="paper_search">Search places</string>
     <string name="paper_no_place">No places found. Try another name or enter coordinates.</string>
     <string name="paper_search_unavailable">Place search is unavailable. You can enter coordinates instead.</string>
+    <string name="paper_solar_date">%1$s · Phone time zone: %2$s</string>
+    <string name="paper_sunrise">Est. sunrise: %1$s</string><string name="paper_sunset">Est. sunset: %1$s</string>
+    <string name="paper_no_event">None today</string>
+    <string name="paper_polar_day">Polar day: no sunrise or sunset today</string>
+    <string name="paper_polar_night">Polar night: no sunrise or sunset today</string>
     <string name="paper_day">Daytime image</string><string name="paper_export">Export CarWith wallpaper</string>
     <string name="paper_exported">Saved to Pictures/BOXOFF/%1$s. Select it in CarWith.</string>
     <string name="paper_export_fail">Export failed. Check storage space and canvas size.</string>
