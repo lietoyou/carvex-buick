@@ -57,4 +57,25 @@ class ScreenResourceModesTest {
         client.request("POST","/feedback")
         assertTrue(called)
     }
+
+    @Test fun rejectedChangeCannotPublishModesEvenWhenRtspDeliverySucceeded(){
+        val event=RtspMessage("POST /command RTSP/1.0",emptyMap(),Plist.encode(mapOf("type" to "changeModes")))
+        val params=ScreenResourceModes().params()
+        for(reply in listOf(mapOf("status" to 1),mapOf("status" to 1,"params" to params),
+            mapOf("status" to 0),mapOf("status" to 0,"params" to emptyMap<String,Any?>()))) {
+            assertNull(modesNotificationAfterReply(event,200,Plist.encode(reply)))
+        }
+    }
+
+    @Test fun onlyASuccessfulChangePublishesTheExactSnapshotInItsReply(){
+        val modes=ScreenResourceModes()
+        modes.commit(requireNotNull(modes.propose(request(1))))
+        val body=Plist.encode(mapOf("status" to 0,"params" to modes.params()))
+        fun event(type:String)=RtspMessage("POST /command RTSP/1.0",emptyMap(),Plist.encode(mapOf("type" to type)))
+        modes.audio(true) // Another resource can change before the post-reply hook runs.
+        val expected=mapOf("type" to "modesChanged","params" to Plist.dictionary(body)["params"])
+        assertEquals(expected,modesNotificationAfterReply(event("changeModes"),200,body))
+        assertNull(modesNotificationAfterReply(event("changeModes"),400,body))
+        assertNull(modesNotificationAfterReply(event("requestUI"),200,body))
+    }
 }

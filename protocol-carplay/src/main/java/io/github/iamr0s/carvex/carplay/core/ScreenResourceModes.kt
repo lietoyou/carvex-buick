@@ -1,5 +1,15 @@
 package io.github.iamr0s.carvex.carplay.core
 
+/** RTSP 200 acknowledges delivery; only a committed change has a state snapshot to publish. */
+internal fun modesNotificationAfterReply(request:RtspMessage,status:Int,body:ByteArray):Map<String,Any?>? {
+    if(status!=200||body.isEmpty()||Plist.dictionary(request.body)["type"]!="changeModes")return null
+    val reply=Plist.dictionary(body)
+    if(reply["status"]!=0L)return null
+    val params=reply["params"] as? Map<*,*>?:return null
+    if(params["resources"] !is List<*>||params["appStates"] !is List<*>)return null
+    return mapOf("type" to "modesChanged","params" to params)
+}
+
 /** Capability-driven subset for MainScreen(1) and MainAudio(2). Unknown constraints remain rejected. */
 class ScreenResourceModes {
     data class State(val owner:Int=1,val permanent:Int=1,val borrowed:Boolean=false,

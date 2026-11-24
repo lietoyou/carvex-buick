@@ -801,11 +801,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     /** Hex preview of a report, for the observation lines: enough to recognise a device's format later. */
     private fun hex(data:ByteArray,limit:Int)=data.take(limit).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     private fun eventReplied(request:RtspMessage,status:Int,body:ByteArray){
-        if(status!=200||body.isEmpty())return
-        val command=Plist.dictionary(request.body)
-        if(command["type"]!="changeModes")return
-        val reply=Plist.dictionary(body)
-        val notification=mapOf("type" to "modesChanged","params" to reply["params"])
+        val notification=modesNotificationAfterReply(request,status,body)?:return
         if(modeOutput.trySend(notification).isFailure)throw IOException("Modes notification queue unavailable")
     }
     private fun event(r:RtspMessage,replays:SiriRequests=controlSiri):Pair<Int,ByteArray> =
@@ -837,7 +833,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         return synchronized(commandLock){when(p["type"]){
             "changeModes"->{
                 val params=p["params"] as? Map<*,*>?:return 400 to byteArrayOf()
-                val proposed=screenModes.propose(params)?:return 200 to Plist.encode(mapOf("status" to 1))
+                val proposed=screenModes.propose(params)?:run{
+                    log("changeModes declined: unsupported resource request; ownership unchanged, no modesChanged")
+                    return 200 to Plist.encode(mapOf("status" to 1))
+                }
                 val resource=screenModes.requestedResource(params)?:return 400 to byteArrayOf()
                 if(resource==1&&screenOwnership?.invoke(proposed.owner==1)!=true)return 200 to Plist.encode(mapOf("status" to 1))
                 screenModes.commit(proposed)
