@@ -9,6 +9,8 @@ does not confirm that the receiver displayed it. Settings provide an optional, c
 Unsupported encoder dimensions fall back to negotiated full screen. Touch mapping follows the active layout.
 The optional canvas requests `viewAreas`; border touches are excluded. The Xiaomi CarLife+ 8.8.5 host callback distinguishes `1` media, `2` TTS (such as navigation prompts), and `3` VR (assistant playback). The bridge preserves each PCM category and its start/stop events. CarVex still negotiates output with the receiver; three simultaneous streams are not guaranteed.
 Users can select the phone microphone or retain the upstream negotiated route.
+Settings → Encoding settings applies on the next connection; all settings default to Automatic. H.264 offers a target bitrate, frame rate limit, and keyframe interval. Bitrate can still adapt. The receiver, host and encoder constrain frame rate; an unusable cap falls back to the negotiated rate. An explicit host keyframe interval takes precedence.
+Playback can prefer AAC-ELD, AAC-LC, Opus or uncompressed PCM16. Media, guidance and assistant each retain their route order; a preference only ranks advertised and locally supported formats within that route. An unavailable preference falls back without redirecting audio to obtain a codec. Standalone microphone selection is unchanged.
 Real HUD data drives route, maneuver and end transitions for subscribed displays, and guidance ownership follows feedback.
 Accessibility services, ESP peripherals, scheduled dual wallpapers and proprietary Bluetooth hooks are not ported.
 Vehicle operation is unverified. The package ID is unchanged; do not uninstall a working installation just to test.

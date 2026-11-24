@@ -49,7 +49,8 @@ class SessionController(
     private val protocol:ProtocolStack,
     private val castViewport:(()->CastViewport?)?=null,
     private val backdrop:((Int)->android.graphics.Bitmap?)?=null,
-    private val preferPhoneMic:()->Boolean={false}) : CastSession {
+    private val preferPhoneMic:()->Boolean={false},
+    private val encodingSettings:()->EncodingSettings={EncodingSettings()}) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -134,6 +135,7 @@ class SessionController(
         val sessionScope=CoroutineScope(currentCoroutineContext())
         val ended=AtomicBoolean(false)
         val phoneMic=preferPhoneMic()
+        val encoding=encodingSettings()
         val hostOnlyVideo=fromHost && localContent==null
         val requestedViewport=if(fromHost)castViewport?.invoke() else null
         val voiceToggle=r.own(VoiceButtonToggle())
@@ -699,7 +701,7 @@ class SessionController(
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
                 {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted&&
                     link.linkEpoch==sourceBinding.epoch&&link.generation==sourceBinding.generation},
-                controlPublication=networkReady.publication)
+                controlPublication=networkReady.publication,playbackCodec=encoding.playbackCodec)
             activeAir=air
             // Publication precedes this check: disconnect either captures this
             // AirSession, or prevents its preparation after an earlier null snapshot.
@@ -748,8 +750,11 @@ class SessionController(
                 val proportional=queriedWidth>0&&queriedHeight>0&&activeScreen.width.toLong()*queriedHeight==activeScreen.height.toLong()*queriedWidth
                 val requested=requestedViewport
                 val supported=VideoEncoder.supportedFps(format)
-                val limit=minOf(activeScreen.fps,(format?.getInt("fps")?:format?.getInt("maxFPS"))?.takeIf{it>0}?:Int.MAX_VALUE)
-                val viewport=requested?.takeIf{supported(it.width,it.height,limit)!=null}
+                val hostFpsHint=if(encoding.fpsCap==null)
+                    (format?.getInt("fps")?:format?.getInt("maxFPS"))?.takeIf{it>0}
+                else listOfNotNull(format?.getInt("fps"),format?.getInt("maxFPS")).filter{it>0}.minOrNull()
+                val negotiatedLimit=minOf(activeScreen.fps,hostFpsHint?:Int.MAX_VALUE)
+                val viewport=requested?.takeIf{supported(it.width,it.height,negotiatedLimit)!=null}
                 if(requested!=null && viewport==null)BridgeStore.log(id,"Requested canvas unsupported by AVC encoder; using negotiated full screen")
                 val hostWidth=viewport?.width?:if(proportional)queriedWidth else activeScreen.width
                 val hostHeight=viewport?.height?:if(proportional)queriedHeight else activeScreen.height
@@ -759,7 +764,7 @@ class SessionController(
                     else {sample->viewport.map(sample,activeScreen.width,activeScreen.height)})
                 // 帧率：接收端 maxFPS 与车机建议都只是上限，取较小者；编码器再夹一次。
                 val receiverFps=activeScreen.fps
-                val hostFpsHint=(format?.getInt("fps") ?: format?.getInt("maxFPS"))?.takeIf{it>0}
+                val limit=encoding.fpsLimit(negotiatedLimit){supported(hostWidth,hostHeight,it)}
                 val fps=requireNotNull(supported(hostWidth,hostHeight,limit)){"No supported initial FPS"}
                 BridgeStore.log(id,"Video limits: receiverFPS="+receiverFps+" hostFpsHint="+hostFpsHint+" limit="+limit+" chosen="+fps)
                 // 码率：取双方候选里的**最高**；车机建议若基于更大的画布，先按像素比缩到实际编码尺寸。
@@ -775,9 +780,9 @@ class SessionController(
                 }
                 val nominal=nominalBitrate(hostWidth,hostHeight,fps)
                 val candidates=listOfNotNull(normalizedHint,nominal)
-                var bitrate=candidates.max()
-                bitrate=videoCeiling?.let{bitrate.coerceAtMost(it)} ?: bitrate
-                bitrate=bitrate.coerceAtLeast(MIN_BITRATE)
+                var bitrate=encoding.startingBitrate(candidates.max(),videoCeiling)
+                val interval=encoding.keyframeInterval(format?.takeIf{it.containsKey("i-frame-interval")}?.getInt("i-frame-interval"))
+                BridgeStore.log(id,"Encoding preferences=$encoding; AVC fps=$fps intervalSeconds=$interval")
                 BridgeStore.log(id,"Video bitrate="+bitrate+" candidates="+candidates+
                     " (hostHint="+hostHint+" normalized="+normalizedHint+" nominal="+nominal+
                     " hintPixels="+hintPixels+" actualPixels="+actualPixels+" codecCeiling="+videoCeiling+")")
@@ -815,7 +820,8 @@ class SessionController(
                 }},stopSend={air.closeVideo()},
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
-                    frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport!=null)backdrop else null)
+                    frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport!=null)backdrop else null,
+                    keyframeInterval=interval)
                 val v=r.own(makeEncoder(fps));video=v
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
                 BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate)}

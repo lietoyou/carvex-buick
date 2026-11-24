@@ -21,7 +21,8 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     /** Builds the GPU front surface. It is the only way a still picture gets back into the encoder
      *  when the source is not ours to repaint, but it costs a full-screen blit per frame and adds
      *  three to four frames of latency, so it is opt-in and off by default. */
-    private val frontSurface:Boolean,viewport:CastViewport?=null,background:((Int)->android.graphics.Bitmap?)?=null):AutoCloseable {
+    private val frontSurface:Boolean,viewport:CastViewport?=null,background:((Int)->android.graphics.Bitmap?)?=null,
+    keyframeInterval:Int):AutoCloseable {
     companion object {
         /** Cadence of the still-picture media heartbeat. A picture can stay still for a long time,
          *  and the silence that follows is what a receiver reports as a lost video, so one repeat a
@@ -126,7 +127,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
                 setInteger(MediaFormat.KEY_BIT_RATE,initialBitrate);setInteger(MediaFormat.KEY_FRAME_RATE,fps)
                 // Real-time projection: avoid reference reordering and B-frame latency.
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,1)
+                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,keyframeInterval)
                 setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps.toFloat())
                 // Repeat the previous frame after one frame interval, not after the heartbeat
                 // interval: this is what holds the output cadence at the configured frame rate when
@@ -136,7 +137,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
                 setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,(1_000_000L/fps).coerceAtLeast(1))
             }
             if(hostFormat!=null){
-                for(key in listOf("profile","level","bitrate-mode","i-frame-interval")){
+                for(key in listOf("profile","level","bitrate-mode")){
                     if(hostFormat.containsKey(key)){
                         val v=hostFormat.getInt(key)
                         when(key){

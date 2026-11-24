@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.carplay
 
 import android.content.Context
+import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan
 import io.github.iamr0s.carvex.carplay.core.IapFields
 import io.github.iamr0s.carvex.carplay.core.IapLink
 import io.github.iamr0s.carvex.sessioncore.Options
@@ -106,6 +107,7 @@ class CarPlayRunner(
         localFps: (Int, Int, Int) -> Int?,
         sourceContextCurrent: () -> Boolean,
         controlPublication: CarPlayControlPublication? = null,
+        playbackCodec: CarPlayAudioPlan.Codec? = null,
     ): AirSession = AirSession(
         context, path, bootstrap, options, resources,
         host::log,
@@ -122,5 +124,6 @@ class CarPlayRunner(
         security,
         sourceContextCurrent,
         controlPublication = controlPublication,
+        playbackCodec = playbackCodec,
     )
 }

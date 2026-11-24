@@ -1,0 +1,9 @@
+<resources>
+    <string name="encoding_title">Encoding settings</string>
+    <string name="encoding_auto">Automatic</string>
+    <string name="encoding_bitrate">H.264 target bitrate</string>
+    <string name="encoding_fps">H.264 frame rate limit</string>
+    <string name="encoding_keyframe">H.264 keyframe interval</string>
+    <string name="encoding_audio">Preferred audio format</string>
+    <string name="encoding_note">Changes apply on the next connection. Each audio channel falls back to a supported format when needed.</string>
+</resources>

@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.carplay.core
 
 import io.github.iamr0s.carvex.pcm.PcmFormat
+import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.Codec
 import org.junit.After
 import org.junit.Before
 import org.junit.Assert.*
@@ -55,5 +56,27 @@ class SpeechAudioSelectionTest {
                 CarPlayAudioPlan.selectPlayback(capabilities,category,source,requireDuplex=category==3){encoderAvailable}}
             assertEquals(runtime,bootstrap)
         }
+    }
+
+    @Test fun preferenceIsAppliedInsideEachRouteAndNeverForcesAnUnsupportedFormat() {
+        val mask=opus or pcm or 0x8000000L
+        val capabilities=entries(mask)+listOf(AudioCapabilities.Entry(102,"media",null,0x800000L or pcm),
+            AudioCapabilities.Entry(100,"media",null,mask),AudioCapabilities.Entry(101,"default",null,mask))
+        for(preference in Codec.entries){
+            val plan=CarPlayAudioPlan.bootstrapPlayback(capabilities,source,preference){true}
+            assertEquals(listOf(CarPlayAudioPlan.assistant,CarPlayAudioPlan.alert,CarPlayAudioPlan.media),plan.map{it.route})
+            val speech=if(preference==Codec.AAC_LC)Codec.AAC_ELD else preference
+            assertEquals(listOf(speech,speech,Codec.AAC_LC),plan.map{it.format.codec})
+            for(stream in plan){
+                val category=stream.route.category
+                assertEquals(stream,CarPlayAudioPlan.selectPlayback(capabilities,category,source,
+                    requireDuplex=category==3,preferredCodec=preference){true})
+            }
+        }
+        assertEquals(Codec.AAC_ELD,CarPlayAudioPlan.selectPlayback(capabilities,2,source,
+            preferredCodec=Codec.OPUS){it.codec!=Codec.OPUS}!!.format.codec)
+        assertEquals(Codec.AAC_ELD,CarPlayAudioPlan.selectPlayback(capabilities,3,source,
+            requireDuplex=true,supportsCapture={it.codec!=Codec.OPUS},preferredCodec=Codec.OPUS){true}!!.format.codec)
+        assertNull(CarPlayAudioPlan.selectPlayback(emptyList(),1,source,preferredCodec=Codec.PCM16){true})
     }
 }

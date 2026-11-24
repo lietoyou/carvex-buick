@@ -13,6 +13,7 @@ import io.github.iamr0s.carvex.host.mixing.service.MixingServiceSession
 import io.github.iamr0s.carvex.host.mixing.service.MixingSessionStatus
 import io.github.iamr0s.carvex.hostregistry.HostRegistry
 import io.github.iamr0s.carvex.session.CastSession
+import io.github.iamr0s.carvex.session.EncodingSettings
 import io.github.iamr0s.carvex.session.LocalVideoContentFactory
 import io.github.iamr0s.carvex.session.SessionController
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
@@ -39,7 +40,8 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         plugin.create(context, events)
     }, GlobalContext.get().get(), castViewport=if(brand.id=="xiaomi") ({ BoxProjectionPrefs(service).read() }) else null,
         backdrop=if(brand.id=="xiaomi") BoxProjectionPrefs(service)::background else null,
-        preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic})
+        preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic},
+        encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()})
 
     override val session = object : MixingServiceSession {
         override val active: Boolean get() = controller.active

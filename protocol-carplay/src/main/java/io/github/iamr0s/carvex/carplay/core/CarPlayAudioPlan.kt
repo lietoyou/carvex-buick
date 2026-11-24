@@ -110,7 +110,7 @@ object CarPlayAudioPlan {
      * merely having an output encoder is insufficient for duplex SETUP. */
     fun selectPlayback(entries:List<AudioCapabilities.Entry>,category:Int,source:PcmFormat,
         requireDuplex:Boolean=false,supportsCapture:(Format)->Boolean={true},
-        excludedRoutes:Set<Route> = emptySet(),supportsEncoded:(Format)->Boolean):Selection? {
+        excludedRoutes:Set<Route> = emptySet(),preferredCodec:Codec?=null,supportsEncoded:(Format)->Boolean):Selection? {
         val choices=when(category){
             1->listOf(media,mediaLowLatency)
             2->listOf(alert,alternate)
@@ -124,9 +124,14 @@ object CarPlayAudioPlan {
             // whether that candidate survives. Device-specific isolation belongs in an
             // explicit compatibility policy, not in the protocol selector.
             fun inputSupported(format:Format)=!requireDuplex||(duplexSupported(entries,route,format)&&supportsCapture(format))
-            val candidates=playbackCandidates(entries,route,source).filter(::inputSupported)
-            val encoded=candidates.firstOrNull(supportsEncoded)
-            val format=encoded?:pcmCompatibility(entries,route,source)?.takeIf(::inputSupported)
+            fun pcm()=pcmCompatibility(entries,route,source)?.takeIf(::inputSupported)
+            if(preferredCodec==Codec.PCM16)pcm()?.let{return Selection(route,it)}
+            val candidates=playbackCandidates(entries,route,source)
+            // Stable partition within this route; never trade a route for a preferred codec.
+            val ordered=if(preferredCodec==null||preferredCodec==Codec.PCM16)candidates
+                else candidates.sortedBy{if(it.codec==preferredCodec)0 else 1}
+            val format=ordered.firstOrNull{inputSupported(it)&&supportsEncoded(it)}
+                ?:if(preferredCodec==Codec.PCM16)null else pcm()
             if(format!=null)return Selection(route,format)
         }
         return null
@@ -135,10 +140,10 @@ object CarPlayAudioPlan {
         route.type==100&&format in playbackFormats(entries,route)&&format in advertised(entries,route,capture=true)
     /** Existing local prewarm policy (3,2,1), retained for this field/format repair.
      * It is not a firmware guarantee of stream ordering or same-type concurrency. */
-    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,
+    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,preferredCodec:Codec?=null,
         supportsEncoded:(Format)->Boolean):List<Selection> =
         listOf(3,2,1).mapNotNull{category->
-            selectPlayback(entries,category,source,requireDuplex=category==3,supportsEncoded=supportsEncoded)
+            selectPlayback(entries,category,source,requireDuplex=category==3,preferredCodec=preferredCodec,supportsEncoded=supportsEncoded)
         }.distinctBy{it.route.type to it.route.purpose}
     /** 麦克风（车机采集方向）的候选序。
      *

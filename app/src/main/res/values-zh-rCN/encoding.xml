@@ -1,0 +1,9 @@
+<resources>
+    <string name="encoding_title">编码设置</string>
+    <string name="encoding_auto">自动</string>
+    <string name="encoding_bitrate">H.264 目标码率</string>
+    <string name="encoding_fps">H.264 帧率上限</string>
+    <string name="encoding_keyframe">H.264 关键帧间隔</string>
+    <string name="encoding_audio">首选音频格式</string>
+    <string name="encoding_note">下次连接生效。若首选音频格式不可用，各通道会自动选择兼容格式。</string>
+</resources>

@@ -41,7 +41,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     /** Selected internally for this peer; not inferred from physical transport. */
     private val setupInputProvider:SetupInputProvider?=null,
     private val pairedCapabilityGate:Boolean?=null,
-    controlPublication:CarPlayControlPublication?=null) {
+    controlPublication:CarPlayControlPublication?=null,
+    private val playbackCodec:CarPlayAudioPlan.Codec?=null) {
     private val network=path.network
     @Volatile private var address=Bootstrap.address(path.properties,bootstrap.address)
     /** Current endpoint candidates also constrain timing/invitation peers. The
@@ -998,7 +999,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     }
     suspend fun createMediaAudio(format:PcmFormat):NegotiatedAudioTransport=createAudio(1,format)
     fun bootstrapAudioPlan():List<CarPlayAudioPlan.Selection> =
-        CarPlayAudioPlan.bootstrapPlayback(receiverAudio,PcmFormat(48000,2)){format->
+        CarPlayAudioPlan.bootstrapPlayback(receiverAudio,PcmFormat(48000,2),playbackCodec){format->
             runCatching{AudioCodecSupport.encoders(format).isNotEmpty()}.getOrDefault(false)
         }
     /** Who owns main audio right now, for status and logs. */
@@ -1034,7 +1035,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         val selected=CarPlayAudioPlan.selectPlayback(receiverAudio,category,source,
             requireDuplex=wantsInput,supportsCapture={format->
                 format.codec==CarPlayAudioPlan.Codec.PCM16||runCatching{AudioCodecSupport.decoders(format).isNotEmpty()}.getOrDefault(false)
-            },excludedRoutes=if(category==2)rejectedPromptRoutes else emptySet()){format->
+            },excludedRoutes=if(category==2)rejectedPromptRoutes else emptySet(),preferredCodec=playbackCodec){format->
             val encoders=runCatching{AudioCodecSupport.encoders(format)}.getOrDefault(emptyList())
             log("Audio category="+category+" local "+format.codec+"/"+format.rate+"/"+format.channels+" encoders="+encoders.joinToString())
             encoders.isNotEmpty()

@@ -79,7 +79,10 @@ fun SettingsPage(
             ),
     ) {
         ScreenTitle(stringResource(R.string.nav_settings))
-        if(io.github.iamr0s.carvex.BuildConfig.FLAVOR=="xiaomi")BoxProjectionSettings()
+        if(io.github.iamr0s.carvex.BuildConfig.FLAVOR=="xiaomi"){
+            BoxProjectionSettings()
+            EncodingSettingsPanel()
+        }
 
         // Local device name + switches
         Panel {
