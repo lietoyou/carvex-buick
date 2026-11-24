@@ -16,6 +16,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -55,7 +56,12 @@ internal fun WallpaperSettings(onBack: () -> Unit) {
     val layout = remember(context) { BoxProjectionPrefs(context).read() }
     val change: (WallpaperBook) -> Unit = { if (it != book) { store.save(it); book = it } }
     Column(Modifier.fillMaxSize().padding(LocalAppInsets.current.content.toPaddingValues())) {
-        ScreenTitle(stringResource(R.string.paper_title), onBack)
+        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
+            IconButton(onClick=onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack,stringResource(R.string.action_back))
+            }
+            SwitchRow(stringResource(R.string.paper_enabled),book.enabled) { change(book.copy(enabled=it)) }
+        }
         WallpaperEditor(store,book,layout,change)
     }
 }
@@ -138,8 +144,8 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
         }
     }
     val modes=listOf(R.string.paper_free,R.string.paper_cover,R.string.paper_stretch,R.string.paper_solid).map { stringResource(it) }
-    PinnedWallpaperEditor(header={ previewHeight ->
-        Box(Modifier.fillMaxWidth().height(previewHeight),contentAlignment=Alignment.Center) {
+    PinnedWallpaperEditor(header={ maxPreviewHeight ->
+        Box(Modifier.fillMaxWidth().heightIn(max=maxPreviewHeight),contentAlignment=Alignment.TopCenter) {
             key(slot,sheet.uri) { Preview(pic,preview,sheet,book.enabled,movable) { x,y -> set(sheet.copy(dx=x,dy=y)) } }
         }
         val detail=buildList {
@@ -217,7 +223,6 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
             Icon(Icons.Default.Tune,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_grade_live))
         }
         HorizontalDivider()
-        SwitchRow(stringResource(R.string.paper_enabled),book.enabled) { change(book.copy(enabled=it)) }
         Choices(stringResource(R.string.paper_switch),book.rotation.ordinal,listOf(R.string.paper_manual,R.string.paper_timer,
             R.string.paper_solar).map { stringResource(it) }) { change(book.copy(rotation=Rotation.entries[it])) }
         when(book.rotation) {
@@ -232,12 +237,7 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
                     singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
             }
             Rotation.SOLAR -> {
-                var text by rememberSaveable { mutableStateOf(book.region) }
-                OutlinedTextField(text,{ raw->
-                    text=raw.take(64)
-                    if(location(text)!=null) change(book.copy(region=text))
-                },label={Text(stringResource(R.string.paper_region))},placeholder={Text("39.9042, 116.4074")},
-                    isError=location(text)==null,singleLine=true,modifier=Modifier.fillMaxWidth())
+                SolarLocationFields(book.region) { change(book.copy(region=it)) }
                 Choices(stringResource(R.string.paper_day),book.day,slots) { change(book.copy(day=it)) }
             }
             Rotation.MANUAL -> Unit
@@ -310,7 +310,7 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
     val matte=MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
     val placed=sheet.copy(dx=sheet.dx+drag.x.roundToInt(),dy=sheet.dy+drag.y.roundToInt())
     val corrected=if(enabled && sheet.liveTone.active) paperPreview(view,placed,pic,true,false) else null
-    Canvas(Modifier.fillMaxSize()
+    Canvas(Modifier.aspectRatio(view.width.toFloat()/view.height)
         .pointerInput(view,sheet.dx,sheet.dy,movable) {
             if(movable) detectDragGestures(onDragStart={drag=Offset.Zero},onDragCancel={drag=Offset.Zero},
                 onDragEnd={moved((sheet.dx+drag.x.roundToInt()).coerceIn(-65536,65536),

@@ -67,4 +67,20 @@ class WallpaperTest {
         assertNull(location("上海市123"))
         assertNull(location("0,181"))
     }
+
+    @Test fun longitudeFirstEntryPreservesLegacyCoordinateOrderAndRejectsInvalidPairs() {
+        val ny=coordinateFields("-74.0060","40.7128")!!
+        assertEquals(location("纽约"),ny)
+        assertEquals(ny,location(ny.storedRegion()))
+        assertEquals(Coordinates(-90.0,180.0),coordinateFields("180","-90"))
+        for ((lon,lat) in listOf("181" to "0","0" to "91","-" to "3","3" to "", "NaN" to "0"))
+            assertNull(coordinateFields(lon,lat))
+    }
+
+    @Test fun localSearchCanFillBothFieldsAndDisambiguatePartialNames() {
+        assertEquals(location("北京"),localPlaces(" 北京市 ").single().point)
+        assertTrue(localPlaces("海").map { it.name }.containsAll(listOf("上海","海口")))
+        assertTrue(localPlaces("  ").isEmpty())
+        assertTrue(localPlaces("not a local place").isEmpty())
+    }
 }

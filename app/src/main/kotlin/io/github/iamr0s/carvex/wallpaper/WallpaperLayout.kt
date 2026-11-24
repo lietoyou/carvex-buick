@@ -67,6 +67,7 @@ internal data class WallpaperBook(
 }
 
 internal data class Coordinates(val lat: Double, val lon: Double) {
+    fun storedRegion() = "$lat,$lon"
     fun daylight(ms: Long): Boolean {
         val utc = Instant.ofEpochMilli(ms).atZone(ZoneOffset.UTC)
         val a = 2 * PI / 365 * (utc.dayOfYear - 0.5)
@@ -93,12 +94,25 @@ private val cities = """
     name to Coordinates(lat.toDouble(), lon.toDouble())
 }
 
+internal fun coordinateFields(longitude: String, latitude: String): Coordinates? {
+    val lon=longitude.trim().toDoubleOrNull()?.takeIf { it in -180.0..180.0 } ?: return null
+    val lat=latitude.trim().toDoubleOrNull()?.takeIf { it in -90.0..90.0 } ?: return null
+    return Coordinates(lat,lon)
+}
+
+internal data class PlaceMatch(val name: String, val point: Coordinates)
+
+internal fun localPlaces(text: String): List<PlaceMatch> {
+    val query=text.trim().removeSuffix("特别行政区").removeSuffix("市")
+    if(query.isBlank()) return emptyList()
+    cities[query]?.let { return listOf(PlaceMatch(query,it)) }
+    return cities.filterKeys { it.contains(query,ignoreCase=true) }.entries.take(5).map { PlaceMatch(it.key,it.value) }
+}
+
 internal fun location(text: String): Coordinates? {
     val name = text.trim()
     cities[name.removeSuffix("特别行政区").removeSuffix("市")]?.let { return it }
     val parts = name.split(Regex("[,，\\s]+"))
     if (parts.size != 2) return null
-    val lat = parts[0].toDoubleOrNull() ?: return null
-    val lon = parts[1].toDoubleOrNull() ?: return null
-    return if (lat in -90.0..90.0 && lon in -180.0..180.0) Coordinates(lat, lon) else null
+    return coordinateFields(longitude=parts[1],latitude=parts[0])
 }
