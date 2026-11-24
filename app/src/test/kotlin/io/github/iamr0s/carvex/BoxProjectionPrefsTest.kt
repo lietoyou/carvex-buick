@@ -30,4 +30,11 @@ class BoxProjectionPrefsTest {
         assertEquals(CanvasLayout(content=CanvasSize(1279,719),left=3,bottom=5),
             BoxProjectionPrefs.parse(listOf("","","1279","719","3","5")))
     }
+    @Test fun videoSizeFieldsKeepBothSizesAndLowerLeftCoordinatesInOrder(){
+        val layout=CanvasLayout(CanvasSize(1920,1080),CanvasSize(1280,720),640,360)
+        val fields=listOf("1920","1080","1280","720","640","360")
+        assertEquals(fields,BoxProjectionPrefs.numbers(layout).map{it.toString()})
+        assertEquals(layout,BoxProjectionPrefs.parse(fields))
+        assertNull(BoxProjectionPrefs.parse(fields.dropLast(1)+"361"))
+    }
 }

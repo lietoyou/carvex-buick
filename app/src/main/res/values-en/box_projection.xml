@@ -1,11 +1,14 @@
 <resources>
-    <string name="box_canvas">BOX OFF canvas</string>
-    <string name="box_width">Canvas width</string><string name="box_height">Canvas height</string>
-    <string name="box_input_w">CarWith width</string><string name="box_input_h">CarWith height</string>
-    <string name="box_left">Lower-left X</string><string name="box_bottom">Lower-left Y</string>
+    <string name="video_size_title">Video size</string>
+    <string name="box_base_size">Output canvas size</string>
+    <string name="box_content_size">CarWith canvas size</string>
+    <string name="box_position">CarWith lower-left position</string>
+    <string name="box_width">Width (px)</string><string name="box_height">Height (px)</string>
+    <string name="box_x">X right (px)</string><string name="box_y">Y up (px)</string>
     <string name="box_auto_size">Receiver size</string>
-    <string name="box_layout_summary">Canvas: %1$s · CarWith: %2$s\nLower left: (%3$d, %4$d)</string>
-    <string name="box_layout_hint">Leave both dimensions blank to follow the receiver. Position is in pixels, measured right and up from the bottom left. Applies on reconnect.</string>
+    <string name="box_layout_hint">Leave either size pair blank to follow the receiver. The origin is the bottom left of the output canvas. Saved changes apply on reconnect.</string>
+    <string name="box_save">Save</string>
+    <string name="box_projection_options">Other projection settings</string>
     <string name="box_invalid">Enter both dimensions (128 to 8192). Canvas dimensions must be even and the CarWith window must fit.</string>
     <string name="box_reset">Reset to receiver size</string>
     <string name="box_wallpaper">Choose wallpaper</string><string name="box_default_wallpaper">Original wallpaper</string>

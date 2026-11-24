@@ -1,11 +1,14 @@
 <resources>
-    <string name="box_canvas">BOX OFF 投屏画布</string>
-    <string name="box_width">底层宽度</string><string name="box_height">底层高度</string>
-    <string name="box_input_w">CarWith 宽度</string><string name="box_input_h">CarWith 高度</string>
-    <string name="box_left">左下角 X</string><string name="box_bottom">左下角 Y</string>
+    <string name="video_size_title">视频尺寸</string>
+    <string name="box_base_size">底层画布尺寸</string>
+    <string name="box_content_size">CarWith 画布尺寸</string>
+    <string name="box_position">CarWith 左下角位置</string>
+    <string name="box_width">宽度 (px)</string><string name="box_height">高度 (px)</string>
+    <string name="box_x">X 向右 (px)</string><string name="box_y">Y 向上 (px)</string>
     <string name="box_auto_size">跟随车机</string>
-    <string name="box_layout_summary">底层：%1$s　CarWith：%2$s\n左下角：(%3$d, %4$d)</string>
-    <string name="box_layout_hint">宽高同时留空表示跟随车机。坐标单位为像素，从底层画布左下角向右、向上计算。下次连接生效。</string>
+    <string name="box_layout_hint">每组宽高均可留空以跟随车机。坐标原点是底层画布左下角。保存后，下次连接生效。</string>
+    <string name="box_save">保存</string>
+    <string name="box_projection_options">其他投屏设置</string>
     <string name="box_invalid">请成对填写宽高（128 至 8192）。底层宽高需为偶数，CarWith 窗口须能完整放入画布。</string>
     <string name="box_reset">恢复跟随车机</string>
     <string name="box_wallpaper">选择壁纸</string><string name="box_default_wallpaper">原包壁纸</string>
