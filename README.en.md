@@ -1,5 +1,16 @@
 # CarVeX
 
+**BOX OFF Xiaomi port**: based on upstream `aa7b750` and the `8.1.1-carplay.C+modes3` reference APK
+(SHA-256 `f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`). Building does not require the original APK.
+Manual Xiaomi connections bind CarWith and hand it a Surface directly. Settings provide an optional, configurable
+3082×814 canvas, a 2400×720 input at (340,94) from the top left, and wallpaper selection effective on reconnect.
+Unsupported encoder dimensions fall back to negotiated full screen. Touch mapping follows the active layout.
+The optional canvas requests `viewAreas`; border touches are excluded. PCM categories 1/3 share playback while 2 remains independent.
+Users can select the phone microphone or retain the upstream negotiated route.
+Real HUD data drives route, maneuver and end transitions for subscribed displays, and guidance ownership follows feedback.
+Accessibility services, ESP peripherals, scheduled dual wallpapers and proprietary Bluetooth hooks are not ported.
+Vehicle operation is unverified. The package ID is unchanged; do not uninstall a working installation just to test.
+
 [中文](README.md) | English
 
 [![Android signed APK](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml/badge.svg)](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml)

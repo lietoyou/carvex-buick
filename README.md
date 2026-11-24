@@ -1,5 +1,14 @@
 # CarVeX
 
+**BOX OFF 小米移植版**：以 GitHub 上游 `aa7b750` 和原包 `8.1.1-carplay.C+modes3`（SHA-256
+`f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`）为基线。编译不读取旧 APK，不使用其他本地 CarVex 分支。
+小米版从设备页手动连接也绑定 CarWith，直接交付投屏 Surface。设置中可切换、调整双画布、更换壁纸，重连后生效。
+默认底层 3082×814，窗口 2400×720，左 340、上 94；若编码器不支持，就使用协商尺寸全屏。
+启用画布时请求 `viewAreas`。同步转换触摸坐标，边框不触发 CarWith。宿主 PCM 分类 1/3 共用播放路径、2 独立；可指定手机麦克风，否则按上游能力协商。
+真实 HUD 驱动路线、转向与结束状态。只向已订阅的显示组件投递卡片，导航应用状态跟随成功反馈心跳。
+当前没有移植原包的辅助功能服务、ESP 外设、双壁纸自动切换或专用蓝牙 Hook，也未证明实车互通。
+APK 仍为 `com.baidu.carlife.xiaomi`，不能与原包并装；在备用手机测试，勿直接卸载唯一可用版本。
+
 [中文](README.md) | [English](README.en.md)
 
 [![Android signed APK](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml/badge.svg)](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml)

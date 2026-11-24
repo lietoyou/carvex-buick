@@ -27,14 +27,14 @@ internal object CarPlayControlRequests {
 
     /** One heartbeat in flight. Wait off the reader/event workers; skip missed
      * timer ticks instead of accumulating requests behind a slow receiver. */
-    suspend fun keepAlive(client:RtspClient,periodMs:Long=2_017){
+    suspend fun keepAlive(client:RtspClient,periodMs:Long=2_017,afterFeedback:()->Unit={}){
         require(periodMs>0)
         val period=periodMs*1_000_000L
         var due=System.nanoTime()+period
         while(currentCoroutineContext().isActive){
             val waitNs=due-System.nanoTime()
             if(waitNs>0)delay((waitNs+999_999)/1_000_000)
-            runInterruptible(Dispatchers.IO){feedback(client)}
+            runInterruptible(Dispatchers.IO){feedback(client);afterFeedback()}
             due+=period
             val now=System.nanoTime()
             if(due<=now)due+=((now-due)/period+1)*period

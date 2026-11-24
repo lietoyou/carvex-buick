@@ -72,6 +72,7 @@ class VendorCastHost(
         return !closed
     }
 
+    private val lanes=PlaybackLanes(config.shareVoicePlayback)
     private val systemAudio = object : ISystemAudioCallback.Stub() {
         override fun onAudioStreamReady(pcm: ByteArray?, category: Int, sampleRate: Int, channels: Int, encoding: Int) {
             if (!allowed()) return
@@ -81,7 +82,9 @@ class VendorCastHost(
                 events.event("invalid-pcm")
                 return
             }
-            events.pcm(pcm, category, sampleRate, channels, encoding)
+            val lane=lanes.lane(category)
+            if(lanes.pcm(category))events.audioState(lane,1)
+            events.pcm(pcm, lane, sampleRate, channels, encoding)
         }
 
         override fun onAudioStateChange(category: Int, state: Int) {
@@ -90,7 +93,7 @@ class VendorCastHost(
                 events.event("unknown-audio-state", state)
                 return
             }
-            events.audioState(category, state)
+            events.audioState(lanes.lane(category),if(lanes.state(category,state==1))1 else 0)
         }
     }
 

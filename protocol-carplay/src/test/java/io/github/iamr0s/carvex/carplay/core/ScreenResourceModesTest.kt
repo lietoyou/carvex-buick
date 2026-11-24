@@ -5,6 +5,19 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 class ScreenResourceModesTest {
+    @Test fun navigationChangesOnlyTheGuidanceOwner(){
+        val m=ScreenResourceModes()
+        m.audio(true)
+        val before=m.params()
+        m.navigationActive=true
+        val active=m.params()
+        assertEquals(before["resources"],active["resources"])
+        val apps=active["appStates"] as List<*>
+        assertEquals((before["appStates"] as List<*>).take(2),apps.take(2))
+        assertEquals(mapOf("appStateID" to 3,"entity" to 1),apps.last())
+        m.navigationActive=false
+        assertEquals(before,m.params())
+    }
     private fun request(type:Int,extra:Map<String,Any?> = emptyMap())=mapOf("resources" to listOf(mapOf("resourceID" to 1,"transferType" to type)+extra))
     @Test fun borrowedScreenRetainsPermanentOwnerAndRestores(){
         val m=ScreenResourceModes()

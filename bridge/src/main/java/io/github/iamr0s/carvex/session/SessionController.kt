@@ -40,7 +40,10 @@ class SessionController(
     /** 由 `:app` 注入的宿主编排工厂；编排层不再认识任何具体宿主模块。 */
     private val hostFactory:(Context,HostCallbacks)->CastHost,
     /** 由 `:app` 注入的协议栈；编排层只按它声明的能力决策，不认识具体协议实现。 */
-    private val protocol:ProtocolStack) : CastSession {
+    private val protocol:ProtocolStack,
+    private val castViewport:(()->CastViewport?)?=null,
+    private val backdrop:((Int)->android.graphics.Bitmap?)?=null,
+    private val preferPhoneMic:()->Boolean={false}) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -124,6 +127,8 @@ class SessionController(
         val attemptJob=currentCoroutineContext().job
         val sessionScope=CoroutineScope(currentCoroutineContext())
         val ended=AtomicBoolean(false)
+        val phoneMic=preferPhoneMic()
+        val requestedViewport=if(fromHost)castViewport?.invoke() else null
         val voiceToggle=r.own(VoiceButtonToggle())
         val receiverAudio=AtomicReference<List<AudioCapabilities.Entry>>(emptyList())
         val startAudio=AtomicReference<((Int,ByteArray,PcmFormat)->Boolean)?>(null)
@@ -173,10 +178,11 @@ class SessionController(
         val phoneHasScreen=AtomicBoolean(true)
         // 自建投屏页：宿主没人接这个触摸时，事件要落到它上面。
         val localContentRef=AtomicReference<LocalVideoContent?>(null)
-        val projectionGeometry=AtomicReference<ProjectionGeometry?>(null)
+        val projectionGeometry=AtomicReference<((TouchSample)->TouchSample?)?>(null)
         val touchLock=Any()
         var touchClosed=false
         var pressed=false
+        var outsideGesture=false
         var downTime=0L
         var lastX=0f
         var lastY=0f
@@ -184,6 +190,7 @@ class SessionController(
         val musicLock=Any()
         val latestMusic=AtomicReference<NowPlayingUpdate.Track?>(null)
         val musicAir=AtomicReference<AirSession?>(null)
+        val guidance=if(castViewport!=null)HostGuidance() else null
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
             if(!ended.get())latestMusic.get()?.let{musicAir.get()?.nowPlaying(it,replaceMedia=replaceMedia)}
         }}
@@ -291,6 +298,11 @@ class SessionController(
                         val remain=intent.getIntExtra("remain_distance",-1)
                         val components=NavigationGuidance.components
                         BridgeStore.update(id){it.copy(hostHud="${"kind="}${intent.getIntExtra("action",0)}${" turn="}${intent.getIntExtra("navi_turn",0)}${" remains="}${remain}${" total="}${intent.getIntExtra("total_distance",0)}${" road="}${road}")}
+                        if(guidance!=null){
+                            guidance.hud(intent.getIntExtra("action",1),intent.getBooleanExtra("boxoff_kick",false),
+                                intent.getIntExtra("total_distance",0),remain,intent.getIntExtra("navi_turn",0),road)
+                            return
+                        }
                         // Only fields whose CarWith names match the frozen firmware schema are
                         // translated. Product-specific action/turn enums stay diagnostic until
                         // their numeric mapping is captured from the same APK/vehicle pair.
@@ -308,6 +320,7 @@ class SessionController(
             override fun musicSampleRate():Int?=audio.musicSampleRate()
             // Advertised capability alone cannot deliver microphone PCM to the host.
             override fun vehicleMicrophoneReady():Boolean{
+                if(phoneMic)return false
                 val hostMic=host?.capabilities()?.microphone==true
                 val protocolMic=protocol.capabilities.microphone
                 val carInput=activeAir?.microphoneInputAvailable()==true
@@ -516,7 +529,21 @@ class SessionController(
             override fun log(message:String)=BridgeStore.log(id,message)
             override fun touch(sample:TouchSample):Boolean=synchronized(touchLock){
                 if(ended.get()||touchClosed||!phoneHasScreen.get())return@synchronized false
-                val mapped=projectionGeometry.get()?.map(sample)?:return@synchronized false
+                val map=projectionGeometry.get()?:return@synchronized false
+                if(outsideGesture){
+                    outsideGesture=sample.pressed
+                    return@synchronized true
+                }
+                val mapped=map(sample)
+                if(mapped==null){
+                    outsideGesture=sample.pressed
+                    if(pressed){
+                        val cancel=MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,lastX,lastY,0)
+                        cancel.source=InputDevice.SOURCE_TOUCHSCREEN
+                        try{hostTouch(cancel)}finally{cancel.recycle();pressed=false}
+                    }
+                    return@synchronized true
+                }
                 val now=SystemClock.uptimeMillis()
                 val action=when{sample.pressed&&!pressed->{downTime=now;MotionEvent.ACTION_DOWN};sample.pressed->MotionEvent.ACTION_MOVE;pressed->MotionEvent.ACTION_UP;else->return@synchronized true}
                 pressed=sample.pressed;lastX=mapped.x;lastY=mapped.y
@@ -671,6 +698,12 @@ class SessionController(
             // AirSession, or prevents its preparation after an earlier null snapshot.
             if(disconnecting)throw CancellationException("User disconnect before AirPlay preparation")
             musicAir.set(air)
+            air.requestViewAreas=requestedViewport!=null
+            if(guidance!=null)air.navigationFeedback={
+                guidance.flush(NavigationGuidance.components.takeIf{NavigationGuidance.active},
+                    air::navigationRouteUpdate,air::navigationManeuverUpdate)
+                guidance.active
+            }
             deliverMusic()
             air.screenOwnership={phone->synchronized(touchLock){
                 if(ended.get()||touchClosed)return@synchronized false
@@ -681,6 +714,7 @@ class SessionController(
                     pressed=false
                 }
                 phoneHasScreen.set(phone)
+                if(!phone)outsideGesture=false
                 true
             }}
             air.requestKeyFrame={video?.requestIdr()?:false}
@@ -705,17 +739,20 @@ class SessionController(
                 val queriedWidth=if(format?.containsKey("width")==true)format.getInt("width") else activeScreen.width
                 val queriedHeight=if(format?.containsKey("height")==true)format.getInt("height") else activeScreen.height
                 val proportional=queriedWidth>0&&queriedHeight>0&&activeScreen.width.toLong()*queriedHeight==activeScreen.height.toLong()*queriedWidth
-                val hostWidth=if(proportional)queriedWidth else activeScreen.width
-                val hostHeight=if(proportional)queriedHeight else activeScreen.height
-                if(!proportional&&format?.containsKey("width")==true&&format.containsKey("height"))BridgeStore.log(id,"${"CarWith encode suggestion "}${queriedWidth}${"x"}${queriedHeight}${" has different aspect ratio from receiver "}${activeScreen.width}${"x"}${activeScreen.height}${"; using receiver dimensions"}")
+                val requested=requestedViewport
+                val supported=VideoEncoder.supportedFps(format)
+                val limit=minOf(activeScreen.fps,(format?.getInt("fps")?:format?.getInt("maxFPS"))?.takeIf{it>0}?:Int.MAX_VALUE)
+                val viewport=requested?.takeIf{supported(it.width,it.height,limit)!=null}
+                if(requested!=null && viewport==null)BridgeStore.log(id,"Requested canvas unsupported by AVC encoder; using negotiated full screen")
+                val hostWidth=viewport?.width?:if(proportional)queriedWidth else activeScreen.width
+                val hostHeight=viewport?.height?:if(proportional)queriedHeight else activeScreen.height
+                if(viewport==null&&!proportional&&format?.containsKey("width")==true&&format.containsKey("height"))BridgeStore.log(id,"${"CarWith encode suggestion "}${queriedWidth}${"x"}${queriedHeight}${" has different aspect ratio from receiver "}${activeScreen.width}${"x"}${activeScreen.height}${"; using receiver dimensions"}")
                 BridgeStore.log(id,"${"Video geometry: receiver="}${activeScreen.width}${"x"}${activeScreen.height}${" host="}${hostWidth}${"x"}${hostHeight}${" proportional="}${proportional}")
-                val geometry=ProjectionGeometry(activeScreen.width,activeScreen.height,hostWidth,hostHeight)
-                projectionGeometry.set(geometry)
+                projectionGeometry.set(if(viewport==null) ProjectionGeometry(activeScreen.width,activeScreen.height,hostWidth,hostHeight)::map
+                    else {sample->viewport.map(sample,activeScreen.width,activeScreen.height)})
                 // 帧率：接收端 maxFPS 与车机建议都只是上限，取较小者；编码器再夹一次。
                 val receiverFps=activeScreen.fps
                 val hostFpsHint=(format?.getInt("fps") ?: format?.getInt("maxFPS"))?.takeIf{it>0}
-                val limit=minOf(receiverFps,hostFpsHint?:Int.MAX_VALUE)
-                val supported=VideoEncoder.supportedFps(format)
                 val fps=requireNotNull(supported(hostWidth,hostHeight,limit)){"No supported initial FPS"}
                 BridgeStore.log(id,"Video limits: receiverFPS="+receiverFps+" hostFpsHint="+hostFpsHint+" limit="+limit+" chosen="+fps)
                 // 码率：取双方候选里的**最高**；车机建议若基于更大的画布，先按像素比缩到实际编码尺寸。
@@ -762,11 +799,12 @@ class SessionController(
                     "front-surface-off"->BridgeStore.log(id,"encoder front surface not established; frame source feeds the encoder directly")
                     "front-surface-rejected"->BridgeStore.log(id,"device refused the encoder front surface; frame source feeds the encoder directly")
                     "front-surface-draw-failed"->BridgeStore.log(id,"drawing into the encoder front surface failed; stopped repeating the log")
+                    "backdrop-unavailable"->BridgeStore.log(id,"Wallpaper unavailable; using solid background")
                     else->VideoDiagnosticLog.message(name,value)?.let{BridgeStore.log(id,it)}
                 }},stopSend={air.closeVideo()},
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
-                    frontSurface=o.frontSurface&&fromHost)
+                    frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport!=null)backdrop else null)
                 val v=r.own(makeEncoder(fps));video=v
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
                 BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate)}
@@ -780,7 +818,7 @@ class SessionController(
                     device?.getString("device_id")?.let{BridgeStore.log(id,"Host device_id="+BridgeStore.redact(it))}
                 }
                 // The app owns the surface first: splash, then either the host or our own page.
-                val local=openLocalVideoContent(id,v.surface,hostWidth,hostHeight,fps)
+                val local=if(castViewport!=null && fromHost)null else openLocalVideoContent(id,v.surface,hostWidth,hostHeight,fps)
                 if(local!=null){
                     local.show(LocalVideoPhase.SPLASH)
                     BridgeStore.log(id,"${"Splash page shown for "}${SPLASH_MILLIS}${"ms; hostExpected="}${fromHost}")
@@ -804,8 +842,9 @@ class SessionController(
                     // The host renders into whatever surface it is handed and never repaints on its own,
                     // so it renders into the encoder's front surface: that is the only way a still host
                     // picture gets back into the encoder.
-                    BridgeStore.log(id,if(o.frontSurface)"CarWith host owns the frame source; still pictures are resent via the encoder front surface" else "CarWith host owns the frame source; front surface disabled, so no P frames while still (latency first)")
-                    h.surface(v.surface,hostWidth,hostHeight,o.dpi)
+                    BridgeStore.log(id,if(o.frontSurface||viewport!=null)"CarWith host owns the frame source; still pictures are resent via the encoder front surface" else "CarWith host owns the frame source; front surface disabled, so no P frames while still (latency first)")
+                    h.surface(v.surface,viewport?.inputWidth?:hostWidth,viewport?.inputHeight?:hostHeight,o.dpi)
+                    if(viewport!=null)BridgeStore.log(id,"Cast viewport applied: $viewport")
                 }
                 // Both paths own the encoder surface at this point, so both must advance the stage;
                 // previously only the host path did, which left sessions without CarWith stuck on SETUP.
@@ -878,7 +917,8 @@ class SessionController(
                             var setupOutcome="incomplete"
                             BridgeStore.log(id,"Audio activation category=$category phase=begin monoNs=$setupBegan")
                             try{
-                                val transport=air.createAudio(category,pcmFormat){pcm,format->audio.microphone(pcm,format)}
+                                val transport=air.createAudio(category,pcmFormat,
+                                    if(phoneMic)null else {pcm,format->audio.microphone(pcm,format)})
                                 if(!audioDemand.install(ticket,transport,audio::attach)){
                                     setupOutcome="not-installed";return@launch
                                 }
@@ -915,7 +955,7 @@ class SessionController(
                     withTimeoutOrNull(6000){completions[category]?.await()}
                 }
                 startAudio.set{category,pcm,format->requestAudio(category,pcm,format)}
-                startSpeech.set{requestAudio(3,byteArrayOf(),PcmFormat(24000,1),prime=true)}
+                if(!phoneMic)startSpeech.set{requestAudio(3,byteArrayOf(),PcmFormat(24000,1),prime=true)}
                 BridgeStore.update(id){it.copy(audioStatus="音频通道 ${audio.categories().sorted()} 已建立 · 发声待实测")}
             }
             // A receiver may legitimately expose only audio/control. In that mode no video

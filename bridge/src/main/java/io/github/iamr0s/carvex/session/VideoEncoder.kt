@@ -21,7 +21,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     /** Builds the GPU front surface. It is the only way a still picture gets back into the encoder
      *  when the source is not ours to repaint, but it costs a full-screen blit per frame and adds
      *  three to four frames of latency, so it is opt-in and off by default. */
-    private val frontSurface:Boolean):AutoCloseable {
+    private val frontSurface:Boolean,viewport:CastViewport?=null,background:((Int)->android.graphics.Bitmap?)?=null):AutoCloseable {
     companion object {
         /** Cadence of the still-picture media heartbeat. A picture can stay still for a long time,
          *  and the silence that follows is what a receiver reports as a lost video, so one repeat a
@@ -153,7 +153,11 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
         // Only built on request: the front surface is what lets a still picture be resubmitted, but it
         // also costs a full-screen blit per frame and a few frames of added latency, and a source that
         // repaints on request needs neither.
-        front=if(frontSurface)EncoderFrontSurface.create(width,height,codecSurface){message->diagnostic(message,1)} else null
+        front=if(frontSurface)EncoderFrontSurface.create(width,height,codecSurface,viewport,background){message->diagnostic(message,1)} else null
+        if(viewport!=null && front==null){
+            runCatching{codec.stop()};runCatching{codec.release()};codecSurface.release()
+            error("Cannot compose the requested viewport: EGL unavailable")
+        }
         front?.setMinInterval(1_000_000_000L/fps)
         surface=front?.surface?:codecSurface
     }

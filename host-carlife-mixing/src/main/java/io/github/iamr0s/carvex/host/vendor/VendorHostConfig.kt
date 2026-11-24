@@ -15,4 +15,5 @@ data class VendorHostConfig(
     val keyMapper: HostKeyMapper? = MixingKeyMapper(),
     /** Some firmware exposes a second class during an update. */
     val fallbackServiceClasses: List<String> = emptyList(),
+    val shareVoicePlayback:Boolean=false,
 )

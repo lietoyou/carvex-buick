@@ -1,6 +1,8 @@
 package io.github.iamr0s.carvex.session
 import io.github.iamr0s.carvex.sessioncore.*
 import android.graphics.SurfaceTexture
+import android.graphics.Bitmap
+import android.opengl.GLUtils
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
@@ -40,7 +42,8 @@ class EncoderFrontSurface private constructor(
     private val thread:HandlerThread,private val handler:Handler,private val log:(String)->Unit,
     private val display:EGLDisplay,private val context:EGLContext,private val window:EGLSurface,
     private val texture:SurfaceTexture,private val textureId:Int,
-    private val program:Int,private val matrix:Int,private val sampler:Int,private val quad:FloatBuffer
+    private val program:Int,private val matrix:Int,private val sampler:Int,private val quad:FloatBuffer,
+    private val viewport:CastViewport?,private val backdrop:Backdrop?
 ):AutoCloseable {
     /** Where the picture source renders. The encoder only ever sees what this blits. */
     val surface:Surface=Surface(texture)
@@ -73,12 +76,27 @@ class EncoderFrontSurface private constructor(
             // still would block this thread until it decides to submit something.
             if(fresh.getAndSet(false))texture.updateTexImage()
             texture.getTransformMatrix(transform)
-            GLES20.glViewport(0,0,width,height)
-            // No clear: the full-screen quad writes every pixel, so clearing first would only add a
-            // second full-surface write per frame for nothing.
+            if(viewport==null) GLES20.glViewport(0,0,width,height) else {
+                GLES20.glClearColor(15f/255,17f/255,21f/255,1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                backdrop?.let{
+                    GLES20.glViewport(0,0,width,height)
+                    paint(it.program,GLES20.GL_TEXTURE_2D,it.texture,it.sampler,it.matrix,BITMAP_MATRIX)
+                }
+                GLES20.glViewport(viewport.left,viewport.bottom,viewport.inputWidth,viewport.inputHeight)
+            }
+            paint(program,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,textureId,sampler,matrix,transform)
+            EGL14.eglSwapBuffers(display,window)
+            lastBlitNs=System.nanoTime()
+        }catch(t:Throwable){
+            if(drawFailure.compareAndSet(false,true))log("front-surface-draw-failed")
+        }
+    }
+
+    private fun paint(program:Int,target:Int,id:Int,sampler:Int,matrix:Int,transform:FloatArray){
             GLES20.glUseProgram(program)
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,textureId)
+            GLES20.glBindTexture(target,id)
             GLES20.glUniform1i(sampler,0)
             GLES20.glUniformMatrix4fv(matrix,1,false,transform,0)
             quad.position(0)
@@ -88,35 +106,33 @@ class EncoderFrontSurface private constructor(
             GLES20.glVertexAttribPointer(1,2,GLES20.GL_FLOAT,false,16,quad)
             GLES20.glEnableVertexAttribArray(1)
             GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4)
-            EGL14.eglSwapBuffers(display,window)
-            lastBlitNs=System.nanoTime()
-        }catch(t:Throwable){
-            // Reported once: a failing blit would otherwise repeat every heartbeat interval.
-            if(drawFailure.compareAndSet(false,true))log("front-surface-draw-failed")
-        }
     }
 
     override fun close(){
         if(!closed.compareAndSet(false,true))return
         val done=CountDownLatch(1)
-        handler.post{
+        val release=Runnable{
             try {
                 texture.setOnFrameAvailableListener(null)
+                backdrop?.let{GLES20.glDeleteTextures(1,intArrayOf(it.texture),0);GLES20.glDeleteProgram(it.program)}
+                GLES20.glDeleteProgram(program)
                 EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
                 runCatching{EGL14.eglDestroySurface(display,window)}
                 runCatching{EGL14.eglDestroyContext(display,context)}
                 runCatching{EGL14.eglTerminate(display)}
-                runCatching{GLES20.glDeleteProgram(program)}
                 runCatching{texture.release()}
                 runCatching{surface.release()}
             }finally{done.countDown()}
         }
+        if(Thread.currentThread()===thread)release.run() else handler.post(release)
         // A wedged GL thread must not stall session teardown; the thread dies with the process anyway.
         runCatching{done.await(2,TimeUnit.SECONDS)}
         thread.quitSafely()
     }
 
     companion object {
+        private data class Backdrop(val texture:Int,val program:Int,val sampler:Int,val matrix:Int)
+        private val BITMAP_MATRIX=floatArrayOf(1f,0f,0f,0f,0f,-1f,0f,0f,0f,0f,1f,0f,0f,1f,0f,1f)
         /** EGL_ANDROID_recordable: the surface an encoder consumes. android.opengl.EGL14 does not
          *  expose this attribute as a constant, so it is spelled out here. */
         private const val EGL_RECORDABLE_ANDROID=0x3142
@@ -134,23 +150,28 @@ class EncoderFrontSurface private constructor(
             "void main(){gl_FragColor=texture2D(uSampler,vTexture);}\n"
 
         /** Builds the front surface, or null when this device refuses the EGL setup. */
-        fun create(width:Int,height:Int,target:Surface,log:(String)->Unit):EncoderFrontSurface? {
+        fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:((Int)->Bitmap?)?=null,log:(String)->Unit):EncoderFrontSurface? {
             if(width<=0||height<=0)return null
             val thread=HandlerThread("encoder-front").apply{start()}
             val handler=Handler(thread.looper)
             val ready=CountDownLatch(1)
             var built:EncoderFrontSurface?=null
             handler.post{
-                try{built=build(width,height,target,thread,handler,log)}
+                try{built=build(width,height,target,thread,handler,viewport,background,log)}
                 finally{ready.countDown()}
             }
-            runCatching{ready.await(5,TimeUnit.SECONDS)}
+            if(!runCatching{ready.await(5,TimeUnit.SECONDS)}.getOrDefault(false)){
+                // A document provider may finish decoding after the caller has abandoned this surface.
+                handler.post{try{built?.close()}finally{thread.quitSafely()}}
+                log("front-surface-off")
+                return null
+            }
             val result=built
             if(result==null){log("front-surface-off");thread.quitSafely()}else log("front-surface-on")
             return result
         }
 
-        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,log:(String)->Unit):EncoderFrontSurface? {
+        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,viewport:CastViewport?,background:((Int)->Bitmap?)?,log:(String)->Unit):EncoderFrontSurface? {
             var display:EGLDisplay=EGL14.EGL_NO_DISPLAY
             var context:EGLContext=EGL14.EGL_NO_CONTEXT
             var window:EGLSurface=EGL14.EGL_NO_SURFACE
@@ -185,9 +206,25 @@ class EncoderFrontSurface private constructor(
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE)
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE)
                 program=buildProgram()
-                val texture=SurfaceTexture(textureId).apply{setDefaultBufferSize(width,height)}
+                val backdrop=background?.let{load->runCatching{
+                    val limit=IntArray(1);GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,limit,0)
+                    val bitmap=load(limit[0].coerceAtMost(4096))?:return@runCatching null
+                    try{
+                        val id=IntArray(1);GLES20.glGenTextures(1,id,0)
+                        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,id[0])
+                        for(key in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_TEXTURE_MAG_FILTER))
+                            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,key,GLES20.GL_LINEAR)
+                        for(key in intArrayOf(GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_TEXTURE_WRAP_T))
+                            GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,key,GLES20.GL_CLAMP_TO_EDGE)
+                        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,bitmap,0)
+                        check(GLES20.glGetError()==GLES20.GL_NO_ERROR)
+                        val bg=buildProgram("precision mediump float;uniform sampler2D uSampler;varying vec2 vTexture;void main(){gl_FragColor=texture2D(uSampler,vTexture);}")
+                        Backdrop(id[0],bg,GLES20.glGetUniformLocation(bg,"uSampler"),GLES20.glGetUniformLocation(bg,"uMatrix"))
+                    }finally{bitmap.recycle()}
+                }.onFailure{log("backdrop-unavailable")}.getOrNull()}
+                val texture=SurfaceTexture(textureId).apply{setDefaultBufferSize(viewport?.inputWidth?:width,viewport?.inputHeight?:height)}
                 val created=EncoderFrontSurface(width,height,thread,handler,log,display,context,window,texture,textureId,
-                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad())
+                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop)
                 // The listener runs on the GL thread, so a submission and the blit that answers it never
                 // race; the pending flag collapses a burst into one blit.
                 texture.setOnFrameAvailableListener({created.markFresh()},handler)
@@ -203,9 +240,9 @@ class EncoderFrontSurface private constructor(
             }
         }
 
-        private fun buildProgram():Int {
+        private fun buildProgram(fragmentSource:String=FRAGMENT):Int {
             val vertex=compileShader(GLES20.GL_VERTEX_SHADER,VERTEX)
-            val fragment=compileShader(GLES20.GL_FRAGMENT_SHADER,FRAGMENT)
+            val fragment=compileShader(GLES20.GL_FRAGMENT_SHADER,fragmentSource)
             val program=GLES20.glCreateProgram()
             GLES20.glAttachShader(program,vertex)
             GLES20.glAttachShader(program,fragment)

@@ -1,0 +1,11 @@
+<resources>
+    <string name="box_canvas">BOX OFF canvas</string>
+    <string name="box_width">Canvas width</string><string name="box_height">Canvas height</string>
+    <string name="box_input_w">CarWith width</string><string name="box_input_h">CarWith height</string>
+    <string name="box_left">From left</string><string name="box_top">From top</string>
+    <string name="box_invalid">Use even pixel values; the window must fit inside the canvas. Dimensions: 128 to 8192.</string>
+    <string name="box_reset">Template defaults</string>
+    <string name="box_wallpaper">Choose wallpaper</string><string name="box_default_wallpaper">Original wallpaper</string>
+    <string name="box_wallpaper_failed">Could not keep access to this image.</string>
+    <string name="box_phone_mic">Use phone microphone</string>
+</resources>

@@ -32,7 +32,9 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         val plugin = HostRegistry.byId(brand.pluginId)
             ?: error("No host plugin registered for flavor ${brand.id}")
         plugin.create(context, events)
-    }, GlobalContext.get().get())
+    }, GlobalContext.get().get(), castViewport=if(brand.id=="xiaomi") ({ BoxProjectionPrefs(service).read() }) else null,
+        backdrop=if(brand.id=="xiaomi") BoxProjectionPrefs(service)::background else null,
+        preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic})
 
     override val session = object : MixingServiceSession {
         override val active: Boolean get() = controller.active
@@ -48,7 +50,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
                     log("entry", "Shizuku read local Bluetooth MAC: $mac")
                 }
             }
-            controller.start(fromHost)
+            controller.start(fromHost || brand.id=="xiaomi")
         }
 
         override suspend fun disconnect() = controller.disconnect()

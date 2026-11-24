@@ -81,6 +81,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val controlSiri=SiriRequests{voice(it.toString())}
     private val eventSiri=SiriRequests(allowMissingCSeq=true){voice(it.toString())}
     private val screenModes=ScreenResourceModes()
+    @Volatile var navigationFeedback:(()->Boolean)?=null
+    var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
     private val audioOwnership=MainAudioOwnership(log){phone->
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
@@ -557,11 +559,12 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             model=Build.MODEL,osVersion=Build.VERSION.RELEASE,
             sessionUuid=java.util.UUID.randomUUID().toString(),
             timingPort=timing.takeIf{it.isBound&&!it.isClosed}?.localPort,
+            requestedFeatures=if(requestViewAreas)listOf("viewAreas") else null,
             encryption=mfi?.let{CarPlaySetupRequests.Encryption(16,it.wrapped,it.iv)})
         log("AirPlay identity osBuildVersion="+initial["osBuildVersion"]+" androidBuild="+Build.ID+
             " audioAAD=4-12; compatibility profile, actual device osName=Android osVersion="+Build.VERSION.RELEASE)
         log("Control SETUP profile=wireless-kind5 timingPort="+(initial["timingPort"]?:"absent")+
-            " requestedFeatures=absent transportType=unmapped correlationProvider=unmapped"+
+            " requestedFeatures="+(initial["features"]?:"absent")+" transportType=unmapped correlationProvider=unmapped"+
             "; no generic timingProtocol or screen-mirroring flag")
         // 连接 URL：固件在建立 HTTP 连接时生成一次（`0x24fdc93c0:47`，格式串 `"rtsp://%s/%llu"`），
         // 之后所有"不设自己 URL"的包都用它 —— 初始 SETUP（`'stup'`）、媒体 SETUP、RECORD（`'recr'`）、
@@ -819,7 +822,19 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         // A control deadline invalidates/aborts the old client before session cleanup,
         // so teardown cannot spend another timeout writing to an already dead socket.
         scope.launch{try{
-            CarPlayControlRequests.keepAlive(c)
+            CarPlayControlRequests.keepAlive(c){
+                val active=navigationFeedback?.invoke()?:return@keepAlive
+                val change=synchronized(commandLock){
+                    if(screenModes.navigationActive==active)null else{
+                        screenModes.navigationActive=active
+                        modes()
+                    }
+                }
+                if(change!=null){
+                    val reply=c.request("POST","/command",Plist.encode(change))
+                    if(reply.status !in 200..299)log("Navigation modesChanged rejected: ${reply.status}")
+                }
+            }
         }catch(t:Exception){if(isActive)channelFailure("feedback",t)}}
     }
     private fun modes()=mapOf("type" to "modesChanged","params" to screenModes.params())

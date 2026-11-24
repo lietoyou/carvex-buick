@@ -5,6 +5,7 @@ class ScreenResourceModes {
     data class State(val owner:Int=1,val permanent:Int=1,val borrowed:Boolean=false,
         val audioOwner:Int=2,val audioPermanent:Int=2,val audioBorrowed:Boolean=false)
     var state=State();private set
+    var navigationActive=false
     fun audio(phone:Boolean){state=state.copy(audioOwner=if(phone)1 else 2,audioPermanent=if(phone)1 else 2,audioBorrowed=false)}
     fun requestedResource(params:Map<*,*>):Int? {
         val entry=((params["resources"] as? List<*>)?.singleOrNull() as? Map<*,*>)?:return null
@@ -44,6 +45,6 @@ class ScreenResourceModes {
             mapOf("resourceID" to 1,"entity" to value.owner,"permanentEntity" to value.permanent),
             mapOf("resourceID" to 2,"entity" to value.audioOwner,"permanentEntity" to value.audioPermanent)
         ),
-        "appStates" to listOf(mapOf("appStateID" to 1,"entity" to 0,"speechMode" to -1),mapOf("appStateID" to 2,"entity" to 0),mapOf("appStateID" to 3,"entity" to 0))
+        "appStates" to listOf(mapOf("appStateID" to 1,"entity" to 0,"speechMode" to -1),mapOf("appStateID" to 2,"entity" to 0),mapOf("appStateID" to 3,"entity" to if(navigationActive)1 else 0))
     )
 }

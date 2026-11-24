@@ -1,0 +1,11 @@
+<resources>
+    <string name="box_canvas">BOX OFF 投屏画布</string>
+    <string name="box_width">底层宽度</string><string name="box_height">底层高度</string>
+    <string name="box_input_w">CarWith 宽度</string><string name="box_input_h">CarWith 高度</string>
+    <string name="box_left">距左边</string><string name="box_top">距顶边</string>
+    <string name="box_invalid">使用偶数像素，宽高为 128 至 8192，投屏窗口不能超出底层画布。</string>
+    <string name="box_reset">恢复原包布局</string>
+    <string name="box_wallpaper">选择壁纸</string><string name="box_default_wallpaper">原包壁纸</string>
+    <string name="box_wallpaper_failed">未能保留该图片的读取权限。</string>
+    <string name="box_phone_mic">使用手机麦克风</string>
+</resources>
