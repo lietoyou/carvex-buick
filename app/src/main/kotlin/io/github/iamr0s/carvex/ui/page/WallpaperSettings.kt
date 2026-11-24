@@ -91,6 +91,16 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
     val scope = rememberCoroutineScope()
     var exporting by remember { mutableStateOf(false) }
     val slots = listOf(stringResource(R.string.paper_one),stringResource(R.string.paper_two))
+    var tuneExport by rememberSaveable(slot) { mutableStateOf<Boolean?>(null) }
+    tuneExport?.let { export ->
+        key(slot,export) {
+            WallpaperTuningDialog(preview,sheet,pic,book.enabled,if(export) book.exportOpacity ?: sheet.opacity else sheet.opacity,
+                export,onDismiss={tuneExport=null}) { tone ->
+                change(book.withSheet(slot,if(export) sheet.copy(exportTone=tone) else sheet.copy(liveTone=tone)))
+                tuneExport=null
+            }
+        }
+    }
     Column(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,bottom=16.dp),
         verticalArrangement=Arrangement.spacedBy(8.dp)) {
         SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -122,7 +132,11 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
                     }
                 }
                 TextButton(onClick={step=if(step==1) 5 else 1}) { Text("$step px") }
-                IconButton(onClick={set(sheet.copy(dx=0,dy=0,zoom=100))}) { Icon(Icons.Default.RestartAlt,stringResource(R.string.paper_reset)) }
+                IconButton(onClick={set(sheet.copy(dx=0,dy=0,zoom=100,corner=null))}) { Icon(Icons.Default.RestartAlt,stringResource(R.string.paper_reset)) }
+            }
+            val corners=androidx.compose.ui.res.stringArrayResource(R.array.paper_corners).toList()
+            Choices(stringResource(R.string.paper_snap),sheet.corner?.let { it.ordinal+1 } ?: 0,corners) { i ->
+                set(if(i==0) sheet.copy(corner=null,dx=0,dy=0) else sheet.snap(Corner.entries[i-1]))
             }
             Text("X: ${sheet.dx} px    Y: ${sheet.dy} px",style=MaterialTheme.typography.bodySmall)
         }
@@ -137,6 +151,9 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
             leadingIcon={Icon(Icons.Default.Circle,null,tint=androidx.compose.ui.graphics.Color(sheet.rgb or 0xff000000.toInt()))},
             isError=color.length!=6,modifier=Modifier.fillMaxWidth())
         Percent(R.string.paper_alpha,sheet.opacity) { set(sheet.copy(opacity=it)) }
+        OutlinedButton(onClick={tuneExport=false},enabled=book.enabled) {
+            Icon(Icons.Default.Tune,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_grade_live))
+        }
         HorizontalDivider()
         Choices(stringResource(R.string.paper_switch),book.rotation.ordinal,listOf(R.string.paper_manual,R.string.paper_timer,
             R.string.paper_solar).map { stringResource(it) }) { change(book.copy(rotation=Rotation.entries[it])) }
@@ -167,6 +184,9 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
             change(book.copy(exportOpacity=if(it) null else sheet.opacity))
         }
         book.exportOpacity?.let { value -> Percent(R.string.paper_export_alpha,value) {change(book.copy(exportOpacity=it))} }
+        OutlinedButton(onClick={tuneExport=true},enabled=book.enabled && view!=null) {
+            Icon(Icons.Default.Tune,null); Spacer(Modifier.width(6.dp)); Text(stringResource(R.string.paper_grade_export))
+        }
         Button(enabled=view!=null && !exporting,onClick={
             if(view!=null) {
                 exporting=true
@@ -213,6 +233,8 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
     val moved by rememberUpdatedState(move)
     val border=MaterialTheme.colorScheme.primary.toArgb()
     val matte=MaterialTheme.colorScheme.surfaceContainerHighest.toArgb()
+    val placed=sheet.copy(dx=sheet.dx+drag.x.roundToInt(),dy=sheet.dy+drag.y.roundToInt())
+    val corrected=if(enabled && sheet.liveTone.active) paperPreview(view,placed,pic,true,sheet.opacity,false) else null
     Canvas(Modifier.fillMaxWidth().heightIn(min=84.dp,max=230.dp).aspectRatio(view.width.toFloat()/view.height)
         .pointerInput(view,sheet.dx,sheet.dy,movable) {
             if(movable) detectDragGestures(onDragStart={drag=Offset.Zero},onDragCancel={drag=Offset.Zero},
@@ -231,7 +253,9 @@ private fun Preview(pic: Photo?, view: CastViewport, sheet: Sheet, enabled: Bool
             c.translate((size.width-view.width*scale)/2,(size.height-view.height*scale)/2)
             c.scale(scale,scale)
             c.clipRect(0f,0f,view.width.toFloat(),view.height.toFloat())
-            paintWallpaper(c,view,sheet.copy(dx=sheet.dx+drag.x.roundToInt(),dy=sheet.dy+drag.y.roundToInt()),enabled,pic,sheet.opacity)
+            if(corrected==null) paintWallpaper(c,view,placed,enabled,pic,sheet.opacity)
+            else c.drawBitmap(corrected,null,android.graphics.Rect(0,0,view.width,view.height),
+                android.graphics.Paint(android.graphics.Paint.FILTER_BITMAP_FLAG))
             val box=view.cropBox()
             val pen=android.graphics.Paint().apply { color=border;style=android.graphics.Paint.Style.STROKE;strokeWidth=2.dp.toPx()/scale }
             c.drawRect(box.x.toFloat(),box.y.toFloat(),(box.x+box.w).toFloat(),(box.y+box.h).toFloat(),pen)

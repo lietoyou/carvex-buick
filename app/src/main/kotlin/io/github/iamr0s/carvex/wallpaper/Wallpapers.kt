@@ -16,6 +16,7 @@ import io.github.iamr0s.carvex.session.BackdropSource
 import io.github.iamr0s.carvex.session.CastViewport
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import kotlin.math.*
@@ -33,7 +34,8 @@ internal class Wallpapers(context: Context) : BackdropSource {
         if (mode == sheet.mode) return sheet
         val key = "paperPose$slot.${mode.name}."
         return sheet.copy(mode=mode,zoom=prefs.getInt(key+"zoom",100),
-            dx=prefs.getInt(key+"x",0),dy=prefs.getInt(key+"y",0))
+            dx=prefs.getInt(key+"x",0),dy=prefs.getInt(key+"y",0),
+            corner=Corner.entries.find { it.name == prefs.getString(key+"corner",null) })
     }
 
     fun save(book: WallpaperBook) {
@@ -55,6 +57,10 @@ internal class Wallpapers(context: Context) : BackdropSource {
                 putInt("paperColor$i", s.rgb)
                 putInt("paperAlpha$i", s.opacity)
                 val pose = "paperPose$i.${s.mode.name}."
+                putString(pose+"corner",s.corner?.name)
+                for ((key,tone) in listOf("paperLiveTone$i" to s.liveTone,"paperExportTone$i" to s.exportTone)) {
+                    if (tone == Tone.DEFAULT) remove(key) else putString(key,tone.pack())
+                }
                 putInt(pose+"zoom",s.zoom)
                 putInt(pose+"x",s.dx)
                 putInt(pose+"y",s.dy)
@@ -94,7 +100,7 @@ internal class Wallpapers(context: Context) : BackdropSource {
         try {
             while (currentCoroutineContext().isActive) {
                 val book = read()
-                val key = book.enabled to book.sheets[book.slot(System.currentTimeMillis())]
+                val key = book.enabled to book.sheets[book.slot(System.currentTimeMillis())].copy(exportTone=Tone.DEFAULT)
                 if (key != last) {
                     val (enabled, sheet) = key
                     val needPhoto = enabled && sheet.mode != Placement.SOLID && sheet.opacity > 0
@@ -105,12 +111,11 @@ internal class Wallpapers(context: Context) : BackdropSource {
                     }
                     val scale = minOf(1.0, limit.toDouble()/max(view.width, view.height),
                         sqrt(4_000_000.0 / view.width / view.height))
-                    val w = if (cached == null) 1 else max(1,(view.width*scale).roundToInt())
-                    val h = if (cached == null) 1 else max(1,(view.height*scale).roundToInt())
-                    val image = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
-                    val canvas = Canvas(image)
-                    canvas.scale(w.toFloat()/view.width,h.toFloat()/view.height)
-                    paintWallpaper(canvas, view, sheet, enabled, cached, sheet.opacity)
+                    val flat = cached==null && !(enabled && sheet.opacity>0 && sheet.liveTone.active)
+                    val w = if (flat) 1 else max(1,(view.width*scale).roundToInt())
+                    val h = if (flat) 1 else max(1,(view.height*scale).roundToInt())
+                    val job = currentCoroutineContext()
+                    val image = renderPaper(view,sheet,enabled,cached,sheet.opacity,false,w,h) { job.ensureActive() }
                     emit(image)
                     last = key
                 }
@@ -119,16 +124,14 @@ internal class Wallpapers(context: Context) : BackdropSource {
         } finally { cached?.bitmap?.recycle() }
     }
 
-    fun export(view: CastViewport, sheet: Sheet, enabled: Boolean, opacity: Int): String {
+    suspend fun export(view: CastViewport, sheet: Sheet, enabled: Boolean, opacity: Int): String {
         val crop = view.cropBox()
-        val bitmap = Bitmap.createBitmap(crop.w,crop.h,Bitmap.Config.ARGB_8888)
+        val job = currentCoroutineContext()
+        val pic = if (enabled && sheet.mode != Placement.SOLID) photo(sheet.uri, 8192) else null
+        val bitmap = try {
+            renderPaper(view,sheet,enabled,pic,opacity,true,crop.w,crop.h) { job.ensureActive() }
+        } finally { pic?.bitmap?.recycle() }
         try {
-            val pic = if (enabled && sheet.mode != Placement.SOLID) photo(sheet.uri, 8192) else null
-            try {
-                val canvas = Canvas(bitmap)
-                canvas.translate(-crop.x.toFloat(),-crop.y.toFloat())
-                paintWallpaper(canvas,view,sheet,enabled,pic,opacity)
-            } finally { pic?.bitmap?.recycle() }
             val name = "CarWith-${crop.w}x${crop.h}-${System.currentTimeMillis()}.png"
             val values = ContentValues().apply {
                 put(MediaStore.Images.Media.DISPLAY_NAME,name)
@@ -157,11 +160,16 @@ internal class Wallpapers(context: Context) : BackdropSource {
             fun int(key: String, default: Int, range: IntRange) = ((map[key] as? Int) ?: default).coerceIn(range)
             return WallpaperBook(
                 enabled = map["paperOn"] as? Boolean ?: true,
-                sheets = (0..1).map { i -> Sheet(uri = map[uriKey(i)] as? String,
-                    mode = Placement.entries.find { it.name == map["paperMode$i"] } ?: Placement.STRETCH,
+                sheets = (0..1).map { i ->
+                    val mode=Placement.entries.find { it.name == map["paperMode$i"] } ?: Placement.STRETCH
+                    val anchor=map["paperPose$i.${mode.name}.corner"]
+                    Sheet(uri = map[uriKey(i)] as? String,mode=mode,
                     zoom = int("paperZoom$i",100,10..400), dx = int("paperX$i",0,-65536..65536),
                     dy = int("paperY$i",0,-65536..65536), rgb = int("paperColor$i",0x0f1115,0..0xffffff),
-                    opacity = int("paperAlpha$i",100,0..100)) },
+                    opacity = int("paperAlpha$i",100,0..100),
+                    corner = Corner.entries.find { it.name == anchor },
+                    liveTone=Tone.unpack(map["paperLiveTone$i"] as? String),
+                    exportTone=Tone.unpack(map["paperExportTone$i"] as? String)) },
                 rotation = Rotation.entries.find { it.name == map["paperRotation"] } ?: Rotation.MANUAL,
                 manual = int("paperManual",0,0..1), interval = int("paperInterval",10,1..1440),
                 region = map["paperRegion"] as? String ?: "北京", day = int("paperDay",0,0..1),
@@ -169,6 +177,37 @@ internal class Wallpapers(context: Context) : BackdropSource {
             )
         }
     }
+}
+
+/** Compose at output coordinates first. Export has its own profile and left edge, after cropping.
+ * Layer opacity blends the corrected result onto the same base as the uncorrected renderer. */
+internal fun renderPaper(view:CastViewport,sheet:Sheet,enabled:Boolean,pic:Photo?,opacity:Int,
+                         export:Boolean,w:Int,h:Int,checkActive:()->Unit={}):Bitmap {
+    val area=if(export) view.cropBox() else Box(0,0,view.width,view.height)
+    val tone=if(export) sheet.exportTone else sheet.liveTone
+    val grade=enabled && opacity>0 && tone.active
+    val image=Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+    try {
+        val canvas=Canvas(image)
+        canvas.scale(w.toFloat()/area.w,h.toFloat()/area.h)
+        canvas.translate(-area.x.toFloat(),-area.y.toFloat())
+        paintWallpaper(canvas,view,sheet,enabled,pic,if(grade) 100 else opacity)
+        if(grade) {
+            val rows=ToneRows(tone,w)
+            val row=IntArray(w)
+            for(y in 0 until h) {
+                if(y%8==0) checkActive()
+                image.getPixels(row,0,w,0,y,w,1)
+                rows.apply(row)
+                image.setPixels(row,0,w,0,y,w,1)
+            }
+            if(opacity<100) {
+                val base=if(sheet.mode==Placement.SOLID) 0x0f1115 else sheet.rgb
+                canvas.drawColor(base or (((100-opacity)*255/100f).roundToInt() shl 24))
+            }
+        }
+        return image
+    } catch(t:Throwable) { image.recycle(); throw t }
 }
 
 internal fun paintWallpaper(canvas: Canvas, view: CastViewport, sheet: Sheet, enabled: Boolean, pic: Photo?, opacity: Int) {

@@ -1,0 +1,21 @@
+<resources>
+    <string name="paper_snap">Snap to canvas</string>
+    <string-array name="paper_corners">
+        <item>Centered</item><item>Top left</item><item>Top right</item><item>Bottom left</item><item>Bottom right</item>
+    </string-array>
+    <string name="paper_grade_live">Picture adjustments · Output wallpaper</string>
+    <string name="paper_grade_export">Picture adjustments · CarWith export</string>
+    <string name="paper_grade_color">Color adjustments</string>
+    <string name="paper_grade_preview">Wallpaper preview</string>
+    <string name="paper_grade_original">Show original colors</string>
+    <string name="paper_grade_reset_edge">Reset edge blend</string>
+    <string name="paper_grade_wide">Wide display preset</string>
+    <string name="paper_grade_reset">Reset all adjustments</string>
+    <string-array name="paper_tone_controls">
+        <item>Exposure (EV)</item><item>Highlights</item><item>Shadows</item><item>Warmth</item>
+        <item>Gamma</item><item>Brightness</item><item>Contrast</item><item>Saturation</item>
+        <item>Gradient width (%)</item><item>Left edge brightness (%)</item><item>Left edge saturation (%)</item><item>Gradient curve</item>
+        <item>Mask opacity (%)</item><item>Compensation strength (%)</item>
+        <item>CarPlay left edge blend</item><item>CarPlay mask compensation</item><item>Horizontal mask gradient</item><item>Highlight protection</item>
+    </string-array>
+</resources>

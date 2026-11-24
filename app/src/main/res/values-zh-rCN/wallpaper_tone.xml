@@ -1,0 +1,21 @@
+<resources>
+    <string name="paper_snap">四角吸附</string>
+    <string-array name="paper_corners">
+        <item>居中</item><item>左上角</item><item>右上角</item><item>左下角</item><item>右下角</item>
+    </string-array>
+    <string name="paper_grade_live">图片高级参数 · 底层壁纸</string>
+    <string name="paper_grade_export">图片高级参数 · CarWith 导出</string>
+    <string name="paper_grade_color">整体校色</string>
+    <string name="paper_grade_preview">壁纸预览</string>
+    <string name="paper_grade_original">查看原色</string>
+    <string name="paper_grade_reset_edge">恢复融合默认值</string>
+    <string name="paper_grade_wide">应用大联屏融合预设</string>
+    <string name="paper_grade_reset">重置全部调色</string>
+    <string-array name="paper_tone_controls">
+        <item>曝光（EV）</item><item>高光</item><item>阴影</item><item>色温</item>
+        <item>伽马</item><item>亮度</item><item>对比度</item><item>饱和度</item>
+        <item>渐变宽度（%）</item><item>左边缘亮度（%）</item><item>左边缘饱和度（%）</item><item>渐变曲线</item>
+        <item>蒙版不透明度（%）</item><item>补偿强度（%）</item>
+        <item>CarPlay 左侧边缘融合</item><item>CarPlay 蒙版补偿</item><item>横向蒙版渐变</item><item>高光保护</item>
+    </string-array>
+</resources>

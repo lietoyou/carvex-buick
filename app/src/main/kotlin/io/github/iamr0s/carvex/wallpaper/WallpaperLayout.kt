@@ -8,28 +8,39 @@ import kotlin.math.*
 
 internal enum class Placement { FREE, COVER, STRETCH, SOLID }
 internal enum class Rotation { MANUAL, TIMER, SOLAR }
+internal enum class Corner(val right:Boolean,val bottom:Boolean) {
+    TOP_LEFT(false,false), TOP_RIGHT(true,false), BOTTOM_LEFT(false,true), BOTTOM_RIGHT(true,true)
+}
+
+private fun origin(gap:Int, far:Boolean?) = when(far) {
+    true -> gap
+    false -> 0
+    null -> (gap / 2.0).roundToInt()
+}
 
 internal data class Sheet(
     val uri: String? = null, val mode: Placement = Placement.STRETCH,
     val zoom: Int = 100, val dx: Int = 0, val dy: Int = 0, val rgb: Int = 0x0f1115, val opacity: Int = 100,
+    val corner: Corner? = null, val liveTone: Tone = Tone.DEFAULT, val exportTone: Tone = Tone.DEFAULT,
 ) {
+    fun snap(to:Corner) = copy(corner=to,dx=0,dy=0)
     fun rect(w: Int, h: Int, imageW: Int, imageH: Int): Box {
         if (mode == Placement.STRETCH) return Box(0, 0, w, h)
         val scale = zoom / 100.0 * if (mode == Placement.COVER)
             max(w.toDouble() / imageW, h.toDouble() / imageH) else 1.0
-        fun axis(outer: Int, inner: Int, offset: Int): Int {
+        fun axis(outer: Int, inner: Int, offset: Int, far:Boolean?): Int {
             val gap = outer - inner
-            val pos = (gap / 2.0).roundToInt() + offset
+            val pos = origin(gap,far) + offset
             return if (mode == Placement.COVER && gap <= 0) pos.coerceIn(gap, 0) else pos
         }
         val width = max(1, (imageW * scale).roundToInt())
         val height = max(1, (imageH * scale).roundToInt())
-        return Box(axis(w, width, dx), axis(h, height, dy), width, height)
+        return Box(axis(w, width, dx,corner?.right), axis(h, height, dy,corner?.bottom), width, height)
     }
     fun clampOffset(w:Int,h:Int,imageW:Int,imageH:Int): Sheet {
         if (mode!=Placement.COVER) return this
         val b=rect(w,h,imageW,imageH)
-        return copy(dx=b.x-((w-b.w)/2.0).roundToInt(),dy=b.y-((h-b.h)/2.0).roundToInt())
+        return copy(dx=b.x-origin(w-b.w,corner?.right),dy=b.y-origin(h-b.h,corner?.bottom))
     }
 }
 
