@@ -110,6 +110,9 @@ class CompressedAudioTimestampTest {
     @Test fun mainAndAltOpusSourceGapsAdvanceOnlyActuallySentSamplesAtEveryRate():Unit=runBlocking {
         for(type in listOf(100,101))for(rate in listOf(16000,24000,48000)){
             val writer=Writer(rate,type,if(type==101)2 else 3)
+            assertEquals(if(rate<=24000)48000 else 96000,writer.audio.outputEncoding.bitrate)
+            assertEquals(rate,writer.audio.outputEncoding.rate)
+            assertEquals(type,writer.audio.outputEncoding.streamType)
             try{
                 writer.initialize()
                 writer.unit(0);writer.drain()

@@ -104,10 +104,30 @@ class HostAudioBridgeTest {
         val sent=AtomicInteger()
         override val ready get()=!closed
         override val formats=mapOf(category to PcmFormat(48000,2))
+        override val outputEncoding=AudioEncodingInfo(100,"PCM16",48000,2,240,1536000)
         override val microphoneFormat:PcmFormat?=null
         override suspend fun send(category:Int,pcm:ByteArray,format:PcmFormat){if(fail)error("broken audio socket");sent.incrementAndGet()}
         override fun close(){closed=true}
     }
+    @Test fun diagnosticsOnlyIncludeConfiguredAndReadyBindings():Unit=runBlocking {
+        val configuring=CompletableDeferred<Unit>();val finish=CompletableDeferred<Unit>()
+        val bridge=HostAudioBridge({}, configureRoute={configuring.complete(Unit);finish.await()})
+        val stream=Stream(2)
+        try{
+            val attaching=launch{bridge.attach(stream)}
+            configuring.await()
+            assertTrue(bridge.outputEncodings().isEmpty())
+            finish.complete(Unit);attaching.join()
+            assertEquals(mapOf(2 to stream.outputEncoding),bridge.outputEncodings())
+            val replacement=Stream(2)
+            bridge.attach(replacement)
+            assertTrue(stream.closed)
+            assertEquals(mapOf(2 to replacement.outputEncoding),bridge.outputEncodings())
+            replacement.close()
+            assertTrue(bridge.outputEncodings().isEmpty())
+        }finally{finish.complete(Unit);bridge.close()}
+    }
+
     @Test fun alternateAttachmentAndFailureLeaveMediaAlive()=runBlocking {
         val bridge=HostAudioBridge({},configureRoute={})
         val media=Stream(1);val alternate=Stream(2,true)

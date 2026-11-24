@@ -152,17 +152,22 @@ class SessionController(
         val inputs=AtomicLong()
         val audioBytes=AtomicLong()
         val encoded=AtomicLong();val dropped=AtomicLong()
+        val video=AtomicReference<VideoEncoder?>()
         val queueMs=AtomicLong();val writeMs=AtomicLong();val idr=AtomicLong()
         val idleRepeats=AtomicLong();val idleRepeatFailures=AtomicLong()
         var measuredAt=System.nanoTime();var measuredFrames=0L;var measuredBytes=0L;var measuredEncoded=0L
         val metrics=timer.scheduleAtFixedRate({
-            val now=System.nanoTime();val f=frames.get();val b=bytes.get()
+            val now=System.nanoTime();val f=frames.get();val b=bytes.get();val e=encoded.get()
             val seconds=(now-measuredAt)/1_000_000_000.0
             val sound=audio.snapshot()
+            val encoder=video.get()
+            val canvases=encoder?.sampleFrames(now,e)
+            val lanes=audio.outputEncodings()
             if(!ended.get()&&seconds>0)BridgeStore.update(id){it.copy(frames=f,bytes=b,inputs=inputs.get(),audioBytes=audioBytes.get(),audioPackets=sound.received,audioUnsentPackets=sound.dropped,audioForwardedBytes=sound.forwardedBytes,microphoneBytes=sound.microphoneBytes,
                 sentFps=(f-measuredFrames)/seconds,sentMbps=(b-measuredBytes)*8/seconds/1_000_000,
-                encodedFps=(encoded.get()-measuredEncoded)/seconds,droppedFrames=dropped.get(),queueMs=queueMs.getAndSet(0),writeMs=writeMs.getAndSet(0),idrRequests=idr.get())}
-            measuredAt=now;measuredFrames=f;measuredBytes=b;measuredEncoded=encoded.get()
+                encodedFps=(e-measuredEncoded)/seconds,droppedFrames=dropped.get(),queueMs=queueMs.getAndSet(0),writeMs=writeMs.getAndSet(0),idrRequests=idr.get(),
+                canvasFrames=canvases,avcStream=encoder?.streamInfo,audioEncoding=lanes)}
+            measuredAt=now;measuredFrames=f;measuredBytes=b;measuredEncoded=e
         },1000,1000,TimeUnit.MILLISECONDS)
         fun failure(t:Throwable){if(attemptJob.isActive&&!ended.get()&&failed.complete(t)){BridgeStore.log(id,"channel failure "+t.javaClass.simpleName+" "+(t.message?:"no message"));if(false)t.stackTrace.take(4).forEach{BridgeStore.log(id,"${"channel origin "}${it}")};cleanup.close()}}
         suspend fun <T> phase(stage:Stage,millis:Long,block:suspend()->T):T {
@@ -217,7 +222,6 @@ class SessionController(
         val heldKeys=mutableMapOf<Int,Long>()
         var keysClosed=false
         val pendingHostFps=AtomicInteger(0)
-        var video:VideoEncoder?=null
         val h=r.own(hostFactory(context,object:HostCallbacks {
             override fun event(name:String,value:Int){
                 if(ended.get())return
@@ -726,8 +730,10 @@ class SessionController(
                 if(!phone)outsideGesture=false
                 true
             }}
-            air.requestKeyFrame={video?.requestIdr()?:false}
-            val screen=phase(Stage.PAIR,90000){air.prepare{
+            air.requestKeyFrame={video.get()?.requestIdr()?:false}
+            val screen=phase(Stage.PAIR,90000){air.prepare(onReceiverInfo={info->
+                if(!ended.get())BridgeStore.update(id){it.copy(receiverInfo=info)}
+            }){
                 if(!ended.get())BridgeStore.update(id){it.copy(stage=Stage.SETUP,detail=Stage.SETUP.title,error=null)}
             }}
             handoff.targetAttach(targetRef,peerCandidate)
@@ -825,9 +831,12 @@ class SessionController(
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
                     frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport?.fullCanvas==false)backdrop else null,
                     keyframeInterval=interval,avc=encoding.avc,logAvc={BridgeStore.log(id,it)})
-                val v=r.own(makeEncoder(fps));video=v
+                val v=r.own(makeEncoder(fps));video.set(v)
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
-                BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate)}
+                val applied=VideoEncodingInfo(viewport?.inputWidth?:hostWidth,viewport?.inputHeight?:hostHeight,
+                    viewport?.left?:0,viewport?.bottom?:0,v.encoderName,interval,v.appliedAvc.profile,v.appliedAvc.level,v.appliedAvc.mode)
+                BridgeStore.update(id){it.copy(width=hostWidth,height=hostHeight,targetFps=fps,maxFps=limit,targetBitrate=v.initialBitrate,
+                    videoEncoding=applied)}
                 v.start()
                 // Only variants with a local producer can put a splash on the encoder surface.
                 val local=openLocalVideoContent(id,v.surface,hostWidth,hostHeight,fps)
@@ -883,7 +892,7 @@ class SessionController(
                         encoderLock.lock()
                         try{
                             if(!ended.get()){
-                                if(video?.setBitrate(requested)==true){bitrate=requested;BridgeStore.log(id,"Bitrate queued="+requested)}
+                                if(video.get()?.setBitrate(requested)==true){bitrate=requested;BridgeStore.log(id,"Bitrate queued="+requested)}
                                 else BridgeStore.log(id,"Bitrate not applied: encoder unavailable or unsupported")
                             }
                         }finally{encoderLock.unlock()}
@@ -902,7 +911,7 @@ class SessionController(
                             val bounded=caps.maxFps?.let{minOf(requested,it)}?:requested
                             val target=supported(hostWidth,hostHeight,bounded.coerceIn(1,limit))
                             if(target==null||target==currentFps)return@launch
-                            val encoder=video?:return@launch
+                            val encoder=video.get()?:return@launch
                             if(encoder.setFrameRate(target)){
                                 currentFps=target
                                 BridgeStore.update(id){it.copy(targetFps=target)}
@@ -980,7 +989,7 @@ class SessionController(
             // A receiver may legitimately expose only audio/control. In that mode no video
             // encoder exists and a first-frame watchdog would turn the documented downgrade into
             // a false session failure.
-            val firstFrameDeadline=video?.let{timer.schedule({if(frames.get()==0L)failure(java.net.SocketTimeoutException("No video frame written"))},15000,TimeUnit.MILLISECONDS)}
+            val firstFrameDeadline=video.get()?.let{timer.schedule({if(frames.get()==0L)failure(java.net.SocketTimeoutException("No video frame written"))},15000,TimeUnit.MILLISECONDS)}
             try{throw failed.await()}finally{firstFrameDeadline?.cancel(false)}
         } finally {
             ended.set(true);voiceToggle.close();startAudio.set(null);startSpeech.set(null);audioDemand.close();metrics.cancel(false);applyDynamicFps=null;applyBitrate=null;sendKey=null;carPlayAudioTestJob?.cancel();carPlayAudioTestJob=null;carWithAudioProbeJob?.cancel();carWithAudioProbeJob=null

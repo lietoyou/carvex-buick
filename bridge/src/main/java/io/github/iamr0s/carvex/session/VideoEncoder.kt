@@ -69,7 +69,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
             return maxOf(1,ranges.minOf{it.lower})..ranges.maxOf{it.upper}
         }
         private data class Started(val codec:MediaCodec,val surface:Surface,val ratePolicy:VideoRatePolicy,
-            val bitrate:Int,val levelCaps:MediaCodecInfo.VideoCapabilities?)
+            val bitrate:Int,val levelCaps:MediaCodecInfo.VideoCapabilities?,val selected:AvcOptions)
 
         private fun openInput(width:Int,height:Int,fps:Int,bitrate:Int,interval:Int,hostFormat:Bundle?,
             preference:AvcOptions,log:(String)->Unit):Started {
@@ -108,7 +108,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
                         codec.start()
                         val policy=VideoRatePolicy(target,maxOf(1,range.lower),minOf(range.upper,levelCaps?.bitrateRange?.upper?:range.upper))
                         log("AVC configure accepted: encoder=${info.name} ${selected.description()} manual=$manual")
-                        return Started(codec,surface,policy,policy.configure(target),levelCaps)
+                        return Started(codec,surface,policy,policy.configure(target),levelCaps,selected)
                     }catch(t:Exception){
                         runCatching{codec?.release()};runCatching{surface?.release()}
                         errors.add(t)
@@ -148,6 +148,9 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     private val pendingBitrate=AtomicInteger(0)
     private val ratePolicy=started.ratePolicy
     val initialBitrate=started.bitrate
+    val appliedAvc get()=started.selected
+    @Volatile var streamInfo:AvcStreamInfo?=null
+        private set
     val encoderName:String get()=codec.name
     val hardwareAccelerated:Boolean get()=codec.codecInfo.isHardwareAccelerated
     @Volatile private var bitrateSupported=true
@@ -168,6 +171,8 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     private val codecSurface=started.surface
     /** Null when EGL is unavailable here; the codec surface then goes straight to the picture source. */
     private val front:EncoderFrontSurface?
+    private val frameSampler=CanvasFrameSampler()
+    internal fun sampleFrames(now:Long,encoded:Long)=frameSampler.sample(now,front?.inputCallbacks,front?.composedFrames,encoded)
     val surface:Surface
     init {
         // Only built on request: the front surface is what lets a still picture be resubmitted, but it
@@ -259,7 +264,9 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
             // to call while a codec output buffer is still held. The caller sends it afterwards.
             fun configurationPacket():Packet?{
                 val changed=configuration.takeChanged()?:return null
-                logAvc("AVC bitstream: profile_idc=${changed[1].toInt() and 255} constraints=${changed[2].toInt() and 255} level_idc=${changed[3].toInt() and 255}")
+                val stream=AvcStreamInfo(changed[1].toInt() and 255,changed[2].toInt() and 255,changed[3].toInt() and 255)
+                streamInfo=stream
+                logAvc("AVC bitstream: profile_idc=${stream.profileIdc} constraints=${stream.constraints} level_idc=${stream.levelIdc}")
                 recover=true;requestIdr()
                 return Packet(VideoWire.config(changed,width,height),true,false,refreshGeneration.get())
             }

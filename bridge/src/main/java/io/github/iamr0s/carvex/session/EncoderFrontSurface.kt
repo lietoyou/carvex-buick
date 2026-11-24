@@ -19,6 +19,7 @@ import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 
 /** Front surface between the picture source and the encoder input surface.
  *
@@ -49,6 +50,10 @@ class EncoderFrontSurface private constructor(
     val surface:Surface=Surface(texture)
     private val pending=AtomicBoolean(false)
     private val fresh=AtomicBoolean(false)
+    private val arrivals=AtomicLong()
+    private val submissions=AtomicLong()
+    val inputCallbacks:Long get()=arrivals.get()
+    val composedFrames:Long get()=submissions.get()
     private val closed=AtomicBoolean(false)
     private val drawFailure=AtomicBoolean(false)
     private val transform=FloatArray(16)
@@ -86,7 +91,7 @@ class EncoderFrontSurface private constructor(
                 GLES20.glViewport(viewport.left,viewport.bottom,viewport.inputWidth,viewport.inputHeight)
             }
             paint(program,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,textureId,sampler,matrix,transform)
-            EGL14.eglSwapBuffers(display,window)
+            if(EGL14.eglSwapBuffers(display,window))submissions.incrementAndGet()
             lastBlitNs=System.nanoTime()
         }catch(t:Throwable){
             if(drawFailure.compareAndSet(false,true))log("front-surface-draw-failed")
@@ -279,6 +284,7 @@ class EncoderFrontSurface private constructor(
     }
 
     private fun markFresh(){
+        arrivals.incrementAndGet()
         fresh.set(true)
         // A repeat request is never throttled - it happens once a second and is what keeps a still
         // picture alive. Real submissions are: one arriving faster than the requested rate is consumed

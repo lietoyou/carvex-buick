@@ -19,6 +19,9 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
     private val lock=Mutex()
     override val ready:Boolean get()=!closed.get()&&!socket.isClosed
     override val formats=mapOf(category to pcmFormat)
+    private val framesPerPacket=pcmFormat.rate/200
+    override val outputEncoding=AudioEncodingInfo(streamType,"PCM16",pcmFormat.rate,pcmFormat.channels,
+        framesPerPacket,pcmFormat.rate*pcmFormat.channels*16)
     override val microphoneFormat:PcmFormat?=null
     private var sequence=Crypto.random.nextInt(65536)
     private val rtpClock=AudioRtpTimestampClock(streamType,receiverHighAccuracyTimestamps,
@@ -49,7 +52,6 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
             check(ready){"Audio stream closed"}
             if(!canSend()){pending=byteArrayOf();clearHistory();return}
             if(!tookOwnership){ownership();tookOwnership=true}
-            val framesPerPacket=pcmFormat.rate/200
             val packetBytes=framesPerPacket*pcmFormat.channels*2
             if(began==0L)began=System.nanoTime()
             val now=System.nanoTime()

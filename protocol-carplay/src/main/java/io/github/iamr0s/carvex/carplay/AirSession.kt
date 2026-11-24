@@ -298,7 +298,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
 
     /** 建立会话。返回 null 表示**这台车机没有可用显示**：控制会话与事件通道已经建好，但视频流与
      *  触摸与视频不绑定，独立按键仍可用。调用方按"仅音频/控制"继续。 */
-    fun prepare(onDisplayNegotiation:()->Unit = {}):Screen? {
+    fun prepare(onReceiverInfo:(ReceiverInfo)->Unit = {},onDisplayNegotiation:()->Unit = {}):Screen? {
         events.requireCurrent()
         bootstrap.requireAuthenticatedBootstrap(options.experiment)
         // Advertise on usable local addresses before discovery/invitation; don't make the
@@ -620,6 +620,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             log("receiver /info offers no usable display ("+t.javaClass.simpleName+"："+(t.message?:"no detail")+"); this session sets up no video stream or touch device")
             null
         }
+        onReceiverInfo(receiverInfoSummary(info,receiverAudio,display?.index))
         val uuid=display?.uuid
         val screenRequest=display?.let{CarPlaySetupRequests.screen(streamId,it.uuid)}
         var hidId:String?=null;var touch:HidTouch?=null

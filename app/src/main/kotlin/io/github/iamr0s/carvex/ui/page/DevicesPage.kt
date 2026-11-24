@@ -134,6 +134,9 @@ fun DevicesPage(
                 modifier = Modifier.animateItem().padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
+        if (BuildConfig.FLAVOR == "xiaomi") {
+            item(key = "encoding-info") { EncodingInfoPanel() }
+        }
         item(key = "nearby-label") {
             Row(
                 Modifier

@@ -21,6 +21,9 @@ class CarPlayCompressedAudio private constructor(private val socket:DatagramSock
     private lateinit var encoder:CompressedAudioEncoder
     override val ready get()=!closed.get()&&!socket.isClosed
     override val formats=mapOf(category to selected.decodedPcm)
+    private val targetBitrate=if(selected.codec==CarPlayAudioPlan.Codec.AAC_LC)192000 else if(selected.rate<=24000)48000 else 96000
+    override val outputEncoding=AudioEncodingInfo(streamType,selected.codec.name.replace('_','-'),
+        selected.rate,selected.channels,selected.framesPerPacket,targetBitrate)
     override val microphoneFormat:PcmFormat?=null
     private var sequence=Crypto.random.nextInt(65536)
     private val rtpClock=AudioRtpTimestampClock(streamType,receiverHighAccuracyTimestamps)
@@ -148,14 +151,13 @@ class CarPlayCompressedAudio private constructor(private val socket:DatagramSock
             receiverHighAccuracyTimestamps:Boolean=false):CarPlayCompressedAudio {
             require(format.codec in setOf(CarPlayAudioPlan.Codec.AAC_LC,CarPlayAudioPlan.Codec.AAC_ELD,CarPlayAudioPlan.Codec.OPUS))
             val transport=CarPlayCompressedAudio(socket,peer,port,category,type,format,key,retransmit,ownership,stopped,log,redEnabled,canSend,receiverHighAccuracyTimestamps)
-            val bitrate=when(format.codec){CarPlayAudioPlan.Codec.AAC_LC->192000;CarPlayAudioPlan.Codec.AAC_ELD->if(format.rate<=24000)48000 else 96000;else->if(format.rate<=24000)48000 else 96000}
             try{
                 log("Audio RED diagnostic category="+category+" codec="+format.codec+" negotiatedRED="+redEnabled+
                     " sendRED="+redEnabled+
                     " configuredPrimaryOnly="+transport.redDiagnostic.configured+" appliedPrimaryOnly="+transport.redDiagnostic.applied+
                     "; primary-only isolation; packet format fixed by validated SETUP negotiation")
                 transport.startWriter()
-                transport.encoder=CompressedAudioEncoder.create(format,bitrate,{event->
+                transport.encoder=CompressedAudioEncoder.create(format,transport.targetBitrate,{event->
                     // Bounded, cancellable backpressure. Configuration and access units remain
                     // ordered; the encoder has already returned any MediaCodec output buffer.
                     transport.output.send(event)

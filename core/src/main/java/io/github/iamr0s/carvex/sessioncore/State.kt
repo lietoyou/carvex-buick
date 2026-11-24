@@ -38,7 +38,10 @@ data class SessionState(val id:String="",val stage:Stage=Stage.IDLE,val detail:S
                         val carWithAudioProbeRunning:Boolean=false,val carWithAudioProbeStatus:String="尚未测试 CarWith 音频输入",
                         val hostMusic:String="尚未收到宿主机音乐信息",val hostMusicProgress:Long=0,
                         val hostHud:String="尚未收到宿主机导航数据",val hostNightMode:Int?=null,
-                        val hostUiRequest:String="尚未收到车机界面请求",val hostOptionalActions:Int=0)
+                        val hostUiRequest:String="尚未收到车机界面请求",val hostOptionalActions:Int=0,
+                        val videoEncoding:VideoEncodingInfo?=null,val canvasFrames:CanvasFrames?=null,
+                        val avcStream:AvcStreamInfo?=null,val audioEncoding:Map<Int,AudioEncodingInfo> = emptyMap(),
+                        val receiverInfo:ReceiverInfo?=null)
 data class Device(val name:String,val address:String)
 /** 学习模式下捕获到的一条 CarPlay 按键事件：只给界面做诊断记录，不参与运行时转发。 */
 data class CapturedKey(val id:String,val label:String)

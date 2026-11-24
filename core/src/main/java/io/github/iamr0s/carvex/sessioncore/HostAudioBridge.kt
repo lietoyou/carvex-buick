@@ -10,6 +10,7 @@ import java.util.concurrent.atomic.*
 interface NegotiatedAudioTransport:AutoCloseable {
     val ready:Boolean
     val formats:Map<Int,PcmFormat>
+    val outputEncoding:AudioEncodingInfo? get()=null
     val microphoneFormat:PcmFormat?
     val microphoneReady:Boolean get()=ready&&microphoneFormat!=null
     suspend fun send(category:Int,pcm:ByteArray,format:PcmFormat)
@@ -31,7 +32,9 @@ internal fun pcmCallbackHasGap(previousNanos:Long?,currentNanos:Long,format:PcmF
 
 class HostAudioBridge(private val log:(String)->Unit,private val configureRoute:(suspend ()->Unit)?=null):AutoCloseable {
     data class Snapshot(val received:Long,val dropped:Long,val forwardedBytes:Long,val microphoneBytes:Long)
-    private data class Binding(val transport:NegotiatedAudioTransport,val formats:Map<Int,PcmFormat>,val mic:PcmFormat?)
+    private class Binding(val transport:NegotiatedAudioTransport,val formats:Map<Int,PcmFormat>,val mic:PcmFormat?) {
+        @Volatile var configured=false
+    }
     private data class Block(val pcm:ByteArray,val format:PcmFormat,val binding:Binding,val queuedAt:Long)
     private val active=AtomicReference<Map<Int,Binding>>(emptyMap())
     private val micReceiver=AtomicReference<Pair<MicrophoneInput,PcmFormat>?>(null)
@@ -108,6 +111,7 @@ class HostAudioBridge(private val log:(String)->Unit,private val configureRoute:
             active.updateAndGet{routes->previous=routes;routes+formats.keys.associateWith{next}}
             if(configureRoute!=null)configureRoute.invoke() else requireNotNull(h).selectCarLifePlusAudio()
             check(!closed.get()&&transport.ready&&formats.keys.all{active.get()[it]===next})
+            next.configured=true
             val retained=active.get().values.map{it.transport}.toSet()
             previous.values.distinct().filter{it.transport !in retained}.forEach{runCatching{it.transport.close()}}
             log("${"CarWith audio categories="}${active.get().keys.sorted()}${" configured; audible acceptance pending"}")
@@ -125,6 +129,10 @@ class HostAudioBridge(private val log:(String)->Unit,private val configureRoute:
         }finally{routeLock.unlock()}
     }
     fun categories():Set<Int> = active.get().filterValues{it.transport.ready}.keys
+    fun outputEncodings():Map<Int,AudioEncodingInfo> = buildMap {
+        for((category,binding) in active.get())if(binding.configured && binding.transport.ready)
+            binding.transport.outputEncoding?.let{put(category,it)}
+    }
     fun testFormat(category:Int):PcmFormat?=active.get()[category]?.takeIf{it.transport.ready}?.formats?.get(category)
     suspend fun sendTest(category:Int,pcm:ByteArray,format:PcmFormat):Boolean {
         val binding=active.get()[category]?:return false

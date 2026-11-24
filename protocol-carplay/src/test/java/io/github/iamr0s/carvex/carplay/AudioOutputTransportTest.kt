@@ -125,6 +125,9 @@ class AudioOutputTransportTest {
         val socket=RecordingSocket()
         val audio=CarPlayMediaAudio(socket,peer,12345,format,1,102,ByteArray(32),null,{},{},{})
         try{
+            assertEquals(102,audio.outputEncoding.streamType)
+            assertEquals(768000,audio.outputEncoding.bitrate)
+            assertEquals(framesPerPacket,audio.outputEncoding.framesPerPacket)
             audio.send(1,ByteArray(packetBytes),format)
             assertEquals(1,socket.packets.size);assertEquals(1L,audio.packetsSent)
             assertEquals(102,socket.packets.single()[1].toInt() and 127)
