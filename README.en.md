@@ -179,10 +179,10 @@ APK output:
 app/build/outputs/apk/<brand>/<debug|release>/CarVex_<brand>_<buildType>_<version>.apk
 ```
 
-`versionCode` and `versionName` are both `20000 + git commit count`, so a build needs real
-git history (`git rev-list --count HEAD`). A source archive without `.git` falls back to
-`10001` / `local`; do not use that for distribution. Debug and release use the same key,
-so installing one replaces the other on the same device.
+`versionCode` and the default `versionName` are `20000 + git commit count`. To build a named
+Xiaomi release, run `.\gradlew.bat -PxiaomiVersionName=v0.9 :app:assembleXiaomiRelease`.
+Only the Xiaomi display version and artifact names change; upgrades still use `versionCode`.
+Build distributable artifacts from a checkout with full Git history. Debug and release use the same key.
 
 Release builds enable R8 and resource shrinking. Lint is configured with
 `abortOnError = true`, and warnings that fail lint fail the build.

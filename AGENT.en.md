@@ -111,7 +111,8 @@ Rules:
   tracked. `local.properties`, build logs and device-private data stay ignored.
 - Debug and release deliberately share one signing key so they can replace each other on
   a device. Do not split them without an explicit decision.
-- `versionCode` and `versionName` are derived: `20000 + git commit count`. Do not
+- `versionCode` and the default `versionName` are derived: `20000 + git commit count`.
+  Named Xiaomi builds can set `-PxiaomiVersionName=v0.9` without changing the upgrade code. Do not
   hand-edit a version constant, and do not build distributable artifacts from an archive
   without git history.
 - Artifact names come from the variant: `CarVex_<brand>_<buildType>_<version>.apk` (and

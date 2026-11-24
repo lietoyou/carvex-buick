@@ -163,9 +163,9 @@ APK 产物：
 app/build/outputs/apk/<brand>/<debug|release>/CarVex_<brand>_<buildType>_<version>.apk
 ```
 
-`versionCode` 与 `versionName` 都是 `20000 + git 提交数`，因此构建需要完整的 git 历史
-（`git rev-list --count HEAD`）。没有 `.git` 的源码压缩包会回退到 `10001` / `local`，
-不要用它分发。Debug 与 Release 共用同一把密钥，同一台设备上会互相覆盖。
+`versionCode` 和默认 `versionName` 都是 `20000 + git 提交数`。构建小米命名版：
+`.\gradlew.bat -PxiaomiVersionName=v0.9 :app:assembleXiaomiRelease`。只有小米版的展示版本名和产物名会改变，
+安装升级仍按 `versionCode` 判断。请从有完整 Git 历史的签出构建分发包。Debug 与 Release 共用同一把密钥。
 
 Release 构建开启 R8 与资源压缩。Lint 配置为 `abortOnError = true`，导致 lint 失败的
 告警会直接令构建失败。

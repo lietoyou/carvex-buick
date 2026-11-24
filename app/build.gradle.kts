@@ -59,7 +59,7 @@ val keystoreKeyPassword = requireNotNull(keystoreSetting("keyPassword"))
 // 版本号与提交号
 //
 // 版本完全由签出派生，不再手工维护：版本号 = 20000 + 提交数（单调递增），
-// 版本名使用相同的纯数字，本机与 CI 保持一致。
+// 默认版本名使用相同的纯数字；小米命名构建仅覆盖展示名称。
 // ---------------------------------------------------------------------------
 /** Runs git through providers.exec, so the result is a tracked configuration-cache input rather
  * than an untracked process launch. Null when git is missing or this is not a checkout. */
@@ -72,6 +72,10 @@ val gitCommitCount = gitOutput("rev-list","--count","HEAD")?.toIntOrNull()
 /** 20000 + 提交数，保证版本号在任何机器、任何 CI 上都单调且一致。 */
 val releaseVersionCode = (gitCommitCount ?: 1)+20000
 val releaseVersionName = releaseVersionCode.toString()
+val xiaomiVersionName = providers.gradleProperty("xiaomiVersionName").orNull?.also { name ->
+    require(name.matches(Regex("""v[0-9]+(?:\.[0-9]+){1,2}"""))) { "Expected a Xiaomi version name such as v0.9 or v0.9.1" }
+    require(gitCommitCount != null) { "Named builds require git history" }
+} ?: releaseVersionName
 
 /** 提交号优先取 CI 环境变量，其次读签出本身，都不是 git 仓库时回退 local。 */
 val buildCommit = providers.environmentVariable("COMMIT_SHA").orNull?.takeIf { it.isNotBlank() }
@@ -169,7 +173,7 @@ android {
 
     flavorDimensions += "brand"
     productFlavors {
-        create("xiaomi") { dimension = "brand"; applicationId = "com.baidu.carlife.xiaomi" }
+        create("xiaomi") { dimension = "brand"; applicationId = "com.baidu.carlife.xiaomi"; versionName = xiaomiVersionName }
         create("oppo") { dimension = "brand"; applicationId = "com.baidu.carlife.oppo" }
         create("vivo") { dimension = "brand"; applicationId = "com.baidu.carlife.vivo" }
         create("samsung") { dimension = "brand"; applicationId = "com.baidu.carlife.samsung" }
@@ -230,7 +234,7 @@ abstract class NameBundleTask : DefaultTask() {
 androidComponents {
     onVariants(selector().all()) { variant ->
         val brand = variant.productFlavors.single { it.first == "brand" }.second
-        val artifactName = "CarVex_${brand}_${variant.buildType}_$releaseVersionName"
+        val artifactName = "CarVex_${brand}_${variant.buildType}_${if (brand == "xiaomi") xiaomiVersionName else releaseVersionName}"
         variant.outputs.forEach { output ->
             output.outputFileName.set("$artifactName.apk")
         }
