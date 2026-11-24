@@ -56,12 +56,19 @@ internal fun WallpaperSettings(onBack: () -> Unit) {
     val layout = remember(context) { BoxProjectionPrefs(context).read() }
     val change: (WallpaperBook) -> Unit = { if (it != book) { store.save(it); book = it } }
     Column(Modifier.fillMaxSize().padding(LocalAppInsets.current.content.toPaddingValues())) {
-        Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically) {
-            IconButton(onClick=onBack) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack,stringResource(R.string.action_back))
+        Surface(color = MaterialTheme.colorScheme.surfaceContainer) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) {
+                    Icon(Icons.AutoMirrored.Filled.ArrowBack, stringResource(R.string.action_back))
+                }
+                Box(Modifier.weight(1f)) {
+                    CheckRow(stringResource(R.string.paper_enabled), book.enabled) { enabled ->
+                        change(book.copy(enabled = enabled))
+                    }
+                }
             }
-            SwitchRow(stringResource(R.string.paper_enabled),book.enabled) { change(book.copy(enabled=it)) }
         }
+        HorizontalDivider()
         WallpaperEditor(store,book,layout,change)
     }
 }
