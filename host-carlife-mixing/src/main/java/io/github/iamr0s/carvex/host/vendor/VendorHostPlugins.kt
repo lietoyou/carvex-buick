@@ -21,7 +21,6 @@ val XiaomiHostPlugin: HostPlugin = plugin(VendorHostConfig(
     id = "xiaomi", displayName = "小米 CarWith",
     hostPackage = "com.miui.carlink",
     serviceClass = "com.xiaomi.ucar.carlife.CarlifeConnService",
-    shareVoicePlayback = true,
 ))
 
 /** OPPO Car+ endpoint. */

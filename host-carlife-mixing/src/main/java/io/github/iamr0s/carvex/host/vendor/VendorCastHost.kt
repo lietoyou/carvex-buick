@@ -72,29 +72,18 @@ class VendorCastHost(
         return !closed
     }
 
-    private val lanes=PlaybackLanes(config.shareVoicePlayback)
+    private val playback = MixingPlayback(events)
     private val systemAudio = object : ISystemAudioCallback.Stub() {
         override fun onAudioStreamReady(pcm: ByteArray?, category: Int, sampleRate: Int, channels: Int, encoding: Int) {
-            if (!allowed()) return
-            if (pcm == null || category !in 1..3 || sampleRate !in 8000..192000 ||
-                channels !in 1..2 || encoding != 2 || pcm.size !in 1..32768 ||
-                pcm.size % (channels * 2) != 0) {
-                events.event("invalid-pcm")
-                return
-            }
-            val lane=lanes.lane(category)
-            if(lanes.pcm(category))events.audioState(lane,1)
-            events.pcm(pcm, lane, sampleRate, channels, encoding)
+            if (allowed()) playback.pcm(pcm, category, sampleRate, channels, encoding)
         }
 
         override fun onAudioStateChange(category: Int, state: Int) {
-            if (!allowed()) return
-            if (category !in 1..3 || state !in 0..1) {
-                events.event("unknown-audio-state", state)
-                return
-            }
-            events.audioState(lanes.lane(category),if(lanes.state(category,state==1))1 else 0)
+            if (allowed()) playback.state(category, state)
         }
+
+        override fun onAudioStateChangeWithParams(category: Int, state: Int, sampleRate: Int, channels: Int, audioFormat: Int) =
+            onAudioStateChange(category, state)
     }
 
     private val callback = object : ICarLifeCastCallback.Stub() {

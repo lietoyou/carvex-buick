@@ -7,7 +7,7 @@ There is no local splash or desktop fallback, with or without the canvas. A firs
 does not confirm that the receiver displayed it. Settings provide an optional, configurable
 3082×814 canvas, a 2400×720 input at (340,94) from the top left, and wallpaper selection effective on reconnect.
 Unsupported encoder dimensions fall back to negotiated full screen. Touch mapping follows the active layout.
-The optional canvas requests `viewAreas`; border touches are excluded. PCM categories 1/3 share playback while 2 remains independent.
+The optional canvas requests `viewAreas`; border touches are excluded. The Xiaomi CarLife+ 8.8.5 host callback distinguishes `1` media, `2` TTS (such as navigation prompts), and `3` VR (assistant playback). The bridge preserves each PCM category and its start/stop events. CarVex still negotiates output with the receiver; three simultaneous streams are not guaranteed.
 Users can select the phone microphone or retain the upstream negotiated route.
 Real HUD data drives route, maneuver and end transitions for subscribed displays, and guidance ownership follows feedback.
 Accessibility services, ESP peripherals, scheduled dual wallpapers and proprietary Bluetooth hooks are not ported.
