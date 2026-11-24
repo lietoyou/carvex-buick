@@ -42,7 +42,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val pairedCapabilityGate:Boolean?=null,
     controlPublication:CarPlayControlPublication?=null,
     private val playbackCodec:CarPlayAudioPlan.Codec?=null,
-    private val playbackSampleRate:Int?=null) {
+    private val playbackSampleRate:Int?=null,private val modes3B:Boolean=false) {
     private val network=path.network
     @Volatile private var address=Bootstrap.address(path.properties,bootstrap.address)
     /** Current endpoint candidates also constrain timing/invitation peers. The
@@ -81,7 +81,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val hidKeys=HidKeyRegistry()
     private val controlSiri=SiriRequests{voice(it.toString())}
     private val eventSiri=SiriRequests(allowMissingCSeq=true){voice(it.toString())}
-    private val screenModes=ScreenResourceModes()
+    private val screenModes=ScreenResourceModes(modes3B)
     @Volatile var navigationFeedback:(()->Boolean)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
@@ -92,6 +92,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         catch(t:Throwable){synchronized(commandLock){screenModes.audio(!phone)};throw t}
     }
     private val modeOutput=Channel<Map<String,Any?>>(16)
+    private val uiRestoreReplies=java.util.concurrent.ConcurrentHashMap<RtspMessage,Map<String,Any?>>()
     private var shared:ByteArray?=null
     private var mfi:AccessoryAuth.Mfi?=null
     private val streamId=Crypto.random.nextLong().and(Long.MAX_VALUE).coerceAtLeast(1)
@@ -801,7 +802,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     /** Hex preview of a report, for the observation lines: enough to recognise a device's format later. */
     private fun hex(data:ByteArray,limit:Int)=data.take(limit).joinToString(""){(it.toInt() and 255).toString(16).padStart(2,'0')}
     private fun eventReplied(request:RtspMessage,status:Int,body:ByteArray){
-        val notification=modesNotificationAfterReply(request,status,body)?:return
+        val restore=uiRestoreReplies.remove(request)
+        if(status!=200)return
+        val notification=restore?:modesNotificationAfterReply(request,status,body)?:return
         if(modeOutput.trySend(notification).isFailure)throw IOException("Modes notification queue unavailable")
     }
     private fun event(r:RtspMessage,replays:SiriRequests=controlSiri):Pair<Int,ByteArray> =
@@ -822,10 +825,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     " topLevelAction="+decoded["siriAction"]+" triggerTimestamp="+params?.get("siriTriggerTimestamp")+
                     " cseq="+r.headers["cseq"]+" eventConnection="+(replays===eventSiri)+" status="+result.first)
                 result
-            } else command(decoded)
+            } else command(decoded){snapshot->uiRestoreReplies[r]=snapshot}
         }
     }
-    private fun command(p:Map<String,Any?>):Pair<Int,ByteArray> {
+    private fun command(p:Map<String,Any?>,afterRestore:(Map<String,Any?>)->Unit):Pair<Int,ByteArray> {
         // Every event the car sends leaves one observable line: for a message that is not mapped yet the
         // payload is the only evidence a later mapping can be built on, whether or not a branch below
         // handles its type.
@@ -909,6 +912,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             // nobody acts on is answered 501 rather than silently accepted.
             "requestUI"->{
                 val nested=p["params"] as? Map<*,*>
+                if(modes3B&&(p["params"]==null||nested!=null&&(nested["url"]==null||nested["url"]==""))){
+                    val next=screenModes.restoredScreen()
+                    if(screenOwnership?.invoke(next.owner==1)!=true)return 200 to Plist.encode(mapOf("status" to 1))
+                    screenModes.commit(next)
+                    if(next.owner==1)requestKeyFrame?.invoke()
+                    afterRestore(modes())
+                    return 200 to Plist.encode(mapOf("status" to 0))
+                }
                 val url=(nested?.get("url") as? String)?.takeIf{it.isNotBlank()}
                     ?:(nested?.get("urls") as? List<*>)?.filterIsInstance<String>()?.firstOrNull()
                     ?:(p["url"] as? String)?.takeIf{it.isNotBlank()}

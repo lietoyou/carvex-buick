@@ -262,13 +262,22 @@ class IapLink(input:InputStream, private val output:OutputStream,
     private var preSynDeadlineToken=0L
     @Volatile private var firstByteSeen=false
     private val idleDetectSent=AtomicBoolean(false)
+    private var modes3Detection:(()->Unit)?=null
+    internal var modes3Bluetooth=false
+        private set
+    private lateinit var modes3Abort:()->Unit
+    private class Modes3Redetect:IOException()
     private val frames=IapFrameReader(this.input,log,{t->failLink(t)},
         detection={
-            clearSynchronization()
-            packetVersion=1
-            linkVersion=1
-            armPreSynDeadline()
-            synchronized(writeLock){output.write(IapWire.detection);output.flush()}
+            val startup=modes3Detection
+            if(startup!=null)startup() else {
+                if(modes3Bluetooth)throw Modes3Redetect()
+                clearSynchronization()
+                packetVersion=1
+                linkVersion=1
+                armPreSynDeadline()
+                synchronized(writeLock){output.write(IapWire.detection);output.flush()}
+            }
         },packetVersion={packetVersion})
     /** Detection is a separate L1 event, including when an established peer starts over. */
     private fun clearSynchronization(){
@@ -348,6 +357,80 @@ class IapLink(input:InputStream, private val output:OutputStream,
         // 否则上层看不到"链路已死"，还会继续往一个不会再有应答的链路里塞帧。
         try{synchronized(syncLock){exchangeSynchronization(false)}}
         catch(t:Throwable){failLink(t);throw error?:t}
+        startReader()
+    }
+    /** The startup reader consumes exactly through confirmation. The same parser then owns CSM traffic. */
+    internal fun startModes3(round:Modes3Round,abortSocket:()->Unit){
+        check(started.compareAndSet(false,true))
+        modes3Bluetooth=true;modes3Abort=abortSocket
+        modes3Exchange(round)
+        startReader()
+    }
+    private fun modes3Exchange(round:Modes3Round,initial:IapWire.Frame?=null,markerSeen:Boolean=false){
+        clearSynchronization()
+        val gate=Any()
+        var terminal:Throwable?=null
+        fun checkedPayload(bytes:ByteArray){
+            val p=synchronization(bytes)
+            require(bytes.size in 13..64&&p.version==1&&p.maxPacket>=64&&p.maxOutgoing in 1..127&&
+                p.ackMs<p.retryMs&&p.maxAcknowledgements>0&&p.sessions.all{it.kind in 0..2&&it.version in 1..2}){
+                "Unsupported modes3-B Bluetooth synchronization offer"
+            }
+        }
+        val sync=Modes3Sync(round,sendSeq,{
+            output.write(IapWire.detection);output.flush();log("modes3-B TX Detection")
+        },::write,::checkedPayload,{System.nanoTime()/1_000_000})
+        modes3Detection={synchronized(gate){terminal?.let{throw it};sync.detection()}}
+        synchronized(gate){if(markerSeen)sync.detection() else sync.tick()}
+        val deadline=handshakeDeadline.scheduleWithFixedDelay({
+            val abort=synchronized(gate){
+                if(terminal!=null||closed.get())false else try{sync.tick();false}
+                catch(t:Exception){terminal=t;true}
+            }
+            if(abort)modes3Abort()
+        },250,250,TimeUnit.MILLISECONDS)
+        try{
+            var first=initial
+            while(true){
+                val f=first?:frames.read(localMaxRxFrameBytes)
+                first=null
+                log("iAP frame RX "+frameLine(f))
+                val ready=synchronized(gate){terminal?.let{throw it};sync.frame(f)}?:continue
+                synchronized(writeLock){
+                    check(!closed.get())
+                    val local=synchronization(ready.local.payload)
+                    val remote=synchronization(ready.peer.payload)
+                    val session=controlSession(remote.sessions)
+                    sendSeq=ready.local.seq;receiveSeq=ready.peer.seq
+                    maxPacket=minOf(remote.maxPacket,localMaxTxFrameBytes)
+                    receiveWindow=local.maxOutgoing;peerWindow=remote.maxOutgoing
+                    // BOX advertises peer-compatible parameters but its local sender is stop-and-wait.
+                    retryMs=if(round==Modes3Round.ACCESSORY)1500L else 2000L;retryCount=3
+                    ackTimeoutMs=local.ackMs.toLong();maxCumulativeAck=0
+                    control=session.id;controlVersion=session.version
+                    peerSyn=ready.peer
+                    localSynAck=ready.local.takeIf{it.flags==0xc0}
+                        ?:IapWire.Frame(0x40,sendSeq,receiveSeq,0,byteArrayOf())
+                    sentAck=receiveSeq
+                    negotiatedSynchronizationSchema=SynchronizationSchema.LINK_SYNC_V1_RELIABLE
+                    generation++;negotiatedControlSession=session
+                    synchronized(ackLock){ackLock.notifyAll()}
+                }
+                log("modes3-B synchronized round=$round control=$control version=$controlVersion next=AUTH")
+                break
+            }
+        }catch(t:Exception){throw synchronized(gate){terminal}?:t}
+        finally{deadline.cancel(false);modes3Detection=null}
+    }
+    internal fun awaitModes3Control(deadlineNanos:Long):Boolean=synchronized(ackLock){
+        while(!closed.get()&&negotiatedControlSession==null){
+            val left=deadlineNanos-System.nanoTime()
+            if(left<=0)break
+            TimeUnit.NANOSECONDS.timedWait(ackLock,left)
+        }
+        !closed.get()&&negotiatedControlSession!=null
+    }
+    private fun startReader(){
         reader=Thread({
             try {
                 while(!closed.get()){
@@ -359,7 +442,10 @@ class IapLink(input:InputStream, private val output:OutputStream,
                         finally{resyncRequested.set(false);resyncLatch?.countDown();resyncLatch=null}
                         continue
                     }
-                    val frame=frames.read(localMaxRxFrameBytes)
+                    val frame=try{frames.read(localMaxRxFrameBytes)}catch(_:Modes3Redetect){
+                        modes3Exchange(Modes3Round.ACCESSORY,markerSeen=true)
+                        continue
+                    }
                     // A Detection consumed inside frames.read() has already revoked
                     // the old session. ACK/data now belong to pre-SYN handling, not
                     // receive(), even if the first following packet isn't a SYN.
@@ -379,6 +465,10 @@ class IapLink(input:InputStream, private val output:OutputStream,
                         if(previous!=null&&frame.flags==previous.flags&&frame.seq==previous.seq&&
                             frame.ack==previous.ack&&frame.payload.contentEquals(previous.payload)){
                             write(checkNotNull(localSynAck));continue
+                        }
+                        if(modes3Bluetooth&&frame.flags==0x80){
+                            modes3Exchange(Modes3Round.ACCESSORY,initial=frame)
+                            continue
                         }
                         // 带 ACK 位的 SYN 仍是 SYN：幂等重发 SYNACK，仍等纯 ACK。
                         if(frame.flags==0xc0&&localSynAck!=null){
@@ -769,7 +859,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
         if(distance==0||distance>127){write(IapWire.Frame(0x40,sendSeq,receiveSeq,0,byteArrayOf()));return}
         if(distance>receiveWindow){write(IapWire.Frame(0x40,sendSeq,receiveSeq,0,byteArrayOf()));return}
         if(distance>1){
-            if(f.seq !in outOfOrder){require(outOfOrder.size<32);outOfOrder[f.seq]=f}
+            if(f.seq !in outOfOrder){require(outOfOrder.size<receiveWindow);outOfOrder[f.seq]=f}
             if(eakSchema==EakSchema.UNSUPPORTED){
                 write(IapWire.Frame(0x40,sendSeq,receiveSeq,0,byteArrayOf()));return
             }
@@ -979,7 +1069,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
                         pendingWrites+=IapWire.Frame(0x40,sendSeq,receiveSeq,session.id,chunks[nextChunk++])
                     }
                 }else{
-                    val capacity=peerWindow.coerceAtLeast(1)
+                    val capacity=if(modes3Bluetooth)1 else peerWindow.coerceAtLeast(1)
                     while(nextChunk<chunks.size&&txSlots.size<capacity){
                         sendSeq=(sendSeq+1) and 255
                         txSlots[sendSeq]=TxSlot(sendSeq,chunks[nextChunk++])

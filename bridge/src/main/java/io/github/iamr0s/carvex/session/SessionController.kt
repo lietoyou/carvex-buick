@@ -50,7 +50,8 @@ class SessionController(
     private val castViewport:(()->CanvasLayout)?=null,
     private val backdrop:BackdropSource?=null,
     private val preferPhoneMic:()->Boolean={false},
-    private val encodingSettings:()->EncodingSettings={EncodingSettings()}) : CastSession {
+    private val encodingSettings:()->EncodingSettings={EncodingSettings()},
+    private val modes3B:Boolean=false) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -604,15 +605,15 @@ class SessionController(
             override fun voice(action:String):Boolean=directVoiceAction(action)
             override fun warn(message:String){BridgeStore.update(id){s->s.copy(warning=BridgeStore.redact(message))}}
         }
-        val runner=CarPlayRunner(context,o,r,carPlayHost)
-            val bt=phase(Stage.BLUETOOTH,90000){runner.openBluetooth()}
+        val runner=CarPlayRunner(context,o,r,carPlayHost,modes3B)
             val pendingSourceEof=AtomicReference<Throwable?>(null)
             val sourceFailure=AtomicReference<(Throwable)->Unit>({error->
                 if(generateSequence(error){it.cause}.any{it is java.io.EOFException})pendingSourceEof.compareAndSet(null,error)
                 else failure(error)
             })
-            val link=r.own(IapLink(bt.inputStream,bt.outputStream,{BridgeStore.log(id,it)},{sourceFailure.get().invoke(it)}))
-            phase(Stage.DETECT,25000){link.start(allowDirectSyn=true)}
+            val (bt,link)=runner.openSource({sourceFailure.get().invoke(it)},
+                {open->phase(Stage.BLUETOOTH,if(modes3B)125000 else 90000){open()}},
+                {detect->phase(Stage.DETECT,if(modes3B)40000 else 25000){detect()}})
             val identity=PairStore(context).identity()
             val networkHandoff=r.own(IapNetworkHandoff(link.generation,link.linkEpoch,o.experiment,
                 {attemptJob.isActive&&!ended.get()&&!failed.isCompleted&&

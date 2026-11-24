@@ -41,7 +41,8 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
     }, GlobalContext.get().get(), castViewport=if(brand.id=="xiaomi") ({ BoxProjectionPrefs(service).read() }) else null,
         backdrop=if(brand.id=="xiaomi") io.github.iamr0s.carvex.wallpaper.Wallpapers(service) else null,
         preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic},
-        encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()})
+        encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()},
+        modes3B=brand.id=="xiaomi")
 
     override val session = object : MixingServiceSession {
         override val active: Boolean get() = controller.active

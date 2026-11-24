@@ -39,10 +39,17 @@ class CarPlayRunner(
     private val options: Options,
     private val resources: Resources,
     private val host: CarPlayHost,
+    private val modes3B:Boolean=false,
 ) {
-    /** 建立蓝牙 RFCOMM 连接（链路层，握手前）。 */
-    suspend fun openBluetooth(): android.bluetooth.BluetoothSocket =
-        Bootstrap.bluetooth(context, options, resources, host::log)
+    suspend fun openSource(onFailure:(Throwable)->Unit,
+        open:suspend(suspend()->android.bluetooth.BluetoothSocket)->android.bluetooth.BluetoothSocket,
+        detect:suspend(()->Unit)->Unit):Pair<android.bluetooth.BluetoothSocket,IapLink>{
+        if(modes3B)return modes3Bluetooth(context,options,resources,host::log,onFailure,open,detect)
+        val socket=open{Bootstrap.bluetooth(context,options,resources,host::log)}
+        val link=resources.own(IapLink(socket.inputStream,socket.outputStream,host::log,onFailure))
+        detect{link.start(allowDirectSyn=true)}
+        return socket to link
+    }
 
     /** iAP2 握手（识别/认证/无线交接）；返回协商后的 Wi-Fi 启动信息。 */
     suspend fun negotiate(
@@ -127,5 +134,6 @@ class CarPlayRunner(
         controlPublication = controlPublication,
         playbackCodec = playbackCodec,
         playbackSampleRate = playbackSampleRate,
+        modes3B = modes3B,
     )
 }

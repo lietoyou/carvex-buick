@@ -311,7 +311,8 @@ object Bootstrap {
                 // generation to its reader. If no control session is ready here, the peer only
                 // invalidated the old attempt; do not block Bootstrap waiting for an unbounded
                 // future SYN or let an old rejection write into the next epoch.
-                if(link.negotiatedControlSession==null)throw BootstrapLinkRestart(t)
+                if(link.negotiatedControlSession==null&&(!link.modes3Bluetooth||
+                    !link.awaitModes3Control(deadline)))throw BootstrapLinkRestart(t)
                 restarts++
                 networkHandoff?.rebind(link.generation,link.linkEpoch)
                 log("iAP bootstrap restart #"+restarts+" oldGeneration="+attemptGeneration+
@@ -347,7 +348,8 @@ object Bootstrap {
         val schema=requireNotNull(IapStartupPolicy.selectSchema(IapControlSessionKind.CARPLAY,control.version)){
             "Unsupported control session version "+control.version}
         if(!experimentalIntegrityOnly)SecurityRequirements.requireAaTrust()
-        val order=IapStartupPolicy.candidateStart(IapControlSessionKind.CARPLAY,control.version)
+        val order=if(link.modes3Bluetooth)IapStartupPolicy.Order.AUTH_FIRST else schema.order
+        log("iAP bootstrap order=$order session=${control.id} version=${control.version}")
         val transactions=PeerNegotiationController(if(order==IapStartupPolicy.Order.AUTH_FIRST)
             FallbackAttempt.AUTH_FIRST else FallbackAttempt.IDENT_FIRST,
             control.id,control.version,IapControlSessionKind.CARPLAY)
@@ -429,25 +431,30 @@ object Bootstrap {
                 if(identity.id.isEmpty())log("4e0e parameter 1 omitted: empty device UUID")
                 else add(1 to IapWire.cstring(identity.id))
             }
-            val messages=listOf(0x4e09 to listOf(0 to IapWire.cstring(deviceName)),
-                0x4e0a to listOf(0 to IapWire.cstring("zh")),
-                0x4e0e to transportFields,
-                0x4e0d to listOf(0 to byteArrayOf(1)))
+            val messages=buildList{
+                add(0x4e09 to listOf(0 to IapWire.cstring(deviceName)))
+                add(0x4e0a to listOf(0 to IapWire.cstring("zh")))
+                if(link.modes3Bluetooth&&identity.id.isNotEmpty())add(0x4e0c to listOf(0 to IapWire.cstring(identity.id)))
+                add(0x4e0e to transportFields);add(0x4e0d to listOf(0 to byteArrayOf(1)))
+            }
             messages.forEach{(id,fields)->if(id in received)send(id,fields)else log("Skip unadvertised "+id.toString(16))}
-            if(identity.id.isNotEmpty())send(0x4e0c,listOf(0 to IapWire.cstring(identity.id)))
-            else log("Skip 4e0c: empty device UUID")
+            if(!link.modes3Bluetooth&&identity.id.isNotEmpty())send(0x4e0c,listOf(0 to IapWire.cstring(identity.id)))
+            if(identity.id.isEmpty())log("Skip 4e0c: empty device UUID")
             if(runtimeSession)return
             // 24A446 creates a declaration pair only when both directions are
             // present: phone->accessory request and accessory->phone response.
             // Sending one half on a one-sided declaration leaves the bootstrap
             // waiting for a message the peer never promised to send.
             val routes=requireNotNull(identified).capabilities.networkHandoff
-            if(routes.wifiAnnouncement){
+            fun wifi(){
                 send(0x5702);announcementDeadline=System.nanoTime()+ANNOUNCEMENT_WAIT_MS*1_000_000
             }
+            if(!link.modes3Bluetooth&&routes.wifiAnnouncement)wifi()
             if(routes.carPlayStartSession){
-                send(0x4300,listOf(1 to IapWire.fields(listOf(0 to byteArrayOf(1),1 to IapWire.cstring(phoneMac)))))
+                val address=if(link.modes3Bluetooth)phoneMac.lowercase(java.util.Locale.ROOT) else phoneMac
+                send(0x4300,listOf(1 to IapWire.fields(listOf(0 to byteArrayOf(1),1 to IapWire.cstring(address)))))
             }
+            if(link.modes3Bluetooth&&routes.wifiAnnouncement)wifi()
             if(!routes.hasSupportedRoute)log("Identification accepted; no locally supported network handoff route declared")
         }
         var evidence=PeerEvidence(version=PeerVersion(controlSession=control.version))
