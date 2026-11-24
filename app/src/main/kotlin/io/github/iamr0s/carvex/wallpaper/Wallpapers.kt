@@ -1,0 +1,189 @@
+package io.github.iamr0s.carvex.wallpaper
+
+import android.content.ContentValues
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.RectF
+import android.net.Uri
+import android.os.Environment
+import android.provider.MediaStore
+import androidx.core.content.edit
+import io.github.iamr0s.carvex.session.BackdropSource
+import io.github.iamr0s.carvex.session.CastViewport
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.isActive
+import kotlin.math.*
+
+internal data class Photo(val bitmap: Bitmap, val originalW: Int, val originalH: Int)
+
+internal class Wallpapers(context: Context) : BackdropSource {
+    private val app = context.applicationContext
+    private val prefs = app.getSharedPreferences("box_projection", Context.MODE_PRIVATE)
+    private val resolver = app.contentResolver
+
+    fun read() = from(prefs.all)
+
+    fun switchMode(slot: Int, sheet: Sheet, mode: Placement): Sheet {
+        if (mode == sheet.mode) return sheet
+        val key = "paperPose$slot.${mode.name}."
+        return sheet.copy(mode=mode,zoom=prefs.getInt(key+"zoom",100),
+            dx=prefs.getInt(key+"x",0),dy=prefs.getInt(key+"y",0))
+    }
+
+    fun save(book: WallpaperBook) {
+        val old = read().sheets.mapNotNull { it.uri }.toSet()
+        prefs.edit {
+            putBoolean("paperOn", book.enabled)
+            putString("paperRotation", book.rotation.name)
+            putInt("paperManual", book.manual)
+            putInt("paperInterval", book.interval)
+            putString("paperRegion", book.region)
+            putInt("paperDay", book.day)
+            if (book.exportOpacity == null) remove("paperExport") else putInt("paperExport", book.exportOpacity)
+            book.sheets.forEachIndexed { i, s ->
+                putString(uriKey(i), s.uri)
+                putString("paperMode$i", s.mode.name)
+                putInt("paperZoom$i", s.zoom)
+                putInt("paperX$i", s.dx)
+                putInt("paperY$i", s.dy)
+                putInt("paperColor$i", s.rgb)
+                putInt("paperAlpha$i", s.opacity)
+                val pose = "paperPose$i.${s.mode.name}."
+                putInt(pose+"zoom",s.zoom)
+                putInt(pose+"x",s.dx)
+                putInt(pose+"y",s.dy)
+            }
+        }
+        for (uri in old - book.sheets.mapNotNull { it.uri }.toSet()) runCatching {
+            resolver.releasePersistableUriPermission(Uri.parse(uri), Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        }
+    }
+
+    fun retain(uri: Uri) = runCatching {
+        resolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }.isSuccess
+
+    fun photo(uri: String?, limit: Int): Photo? {
+        fun decode(source: String?): Photo? {
+            fun open() = if (source == null) app.assets.open("geom-backdrop.jpg")
+                else resolver.openInputStream(Uri.parse(source))
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            open()?.use { BitmapFactory.decodeStream(it, null, bounds) }
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w < 1 || h < 1) return null
+            var sample = 1
+            while (max(w,h).toLong() > limit.toLong()*sample || w.toLong()*h/sample/sample > 4_000_000)
+                sample *= 2
+            val options = BitmapFactory.Options().apply { inSampleSize = sample }
+            return open()?.use { BitmapFactory.decodeStream(it, null, options) }?.let { Photo(it,w,h) }
+        }
+        return uri?.let { runCatching { decode(it) }.getOrNull() } ?: runCatching { decode(null) }.getOrNull()
+    }
+
+    override fun frames(view: CastViewport, limit: Int) = flow {
+        var last: Pair<Boolean,Sheet>? = null
+        var cached: Photo? = null
+        var cachedUri: String? = null
+        try {
+            while (currentCoroutineContext().isActive) {
+                val book = read()
+                val key = book.enabled to book.sheets[book.slot(System.currentTimeMillis())]
+                if (key != last) {
+                    val (enabled, sheet) = key
+                    val needPhoto = enabled && sheet.mode != Placement.SOLID && sheet.opacity > 0
+                    if (!needPhoto || sheet.uri != cachedUri || cached == null) {
+                        cached?.bitmap?.recycle()
+                        cached = if (needPhoto) photo(sheet.uri, limit) else null
+                        cachedUri = sheet.uri
+                    }
+                    val scale = minOf(1.0, limit.toDouble()/max(view.width, view.height),
+                        sqrt(4_000_000.0 / view.width / view.height))
+                    val w = if (cached == null) 1 else max(1,(view.width*scale).roundToInt())
+                    val h = if (cached == null) 1 else max(1,(view.height*scale).roundToInt())
+                    val image = Bitmap.createBitmap(w,h,Bitmap.Config.ARGB_8888)
+                    val canvas = Canvas(image)
+                    canvas.scale(w.toFloat()/view.width,h.toFloat()/view.height)
+                    paintWallpaper(canvas, view, sheet, enabled, cached, sheet.opacity)
+                    emit(image)
+                    last = key
+                }
+                delay(1000)
+            }
+        } finally { cached?.bitmap?.recycle() }
+    }
+
+    fun export(view: CastViewport, sheet: Sheet, enabled: Boolean, opacity: Int): String {
+        val crop = view.cropBox()
+        val bitmap = Bitmap.createBitmap(crop.w,crop.h,Bitmap.Config.ARGB_8888)
+        try {
+            val pic = if (enabled && sheet.mode != Placement.SOLID) photo(sheet.uri, 8192) else null
+            try {
+                val canvas = Canvas(bitmap)
+                canvas.translate(-crop.x.toFloat(),-crop.y.toFloat())
+                paintWallpaper(canvas,view,sheet,enabled,pic,opacity)
+            } finally { pic?.bitmap?.recycle() }
+            val name = "CarWith-${crop.w}x${crop.h}-${System.currentTimeMillis()}.png"
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME,name)
+                put(MediaStore.Images.Media.MIME_TYPE,"image/png")
+                put(MediaStore.Images.Media.RELATIVE_PATH,"${Environment.DIRECTORY_PICTURES}/BOXOFF")
+                put(MediaStore.Images.Media.IS_PENDING,1)
+            }
+            val uri = checkNotNull(resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI,values))
+            try {
+                check(resolver.openOutputStream(uri)?.use { bitmap.compress(Bitmap.CompressFormat.PNG,100,it) } == true)
+                values.clear()
+                values.put(MediaStore.Images.Media.IS_PENDING,0)
+                check(resolver.update(uri,values,null,null) > 0)
+                return name
+            } catch (e: Throwable) {
+                resolver.delete(uri,null,null)
+                throw e
+            }
+        } finally { bitmap.recycle() }
+    }
+
+    companion object {
+        // Slot one deliberately retains the old key and its existing persisted URI permission.
+        private fun uriKey(i: Int) = if (i == 0) "wallpaper" else "wallpaper2"
+        internal fun from(map: Map<String,*>) : WallpaperBook {
+            fun int(key: String, default: Int, range: IntRange) = ((map[key] as? Int) ?: default).coerceIn(range)
+            return WallpaperBook(
+                enabled = map["paperOn"] as? Boolean ?: true,
+                sheets = (0..1).map { i -> Sheet(uri = map[uriKey(i)] as? String,
+                    mode = Placement.entries.find { it.name == map["paperMode$i"] } ?: Placement.STRETCH,
+                    zoom = int("paperZoom$i",100,10..400), dx = int("paperX$i",0,-65536..65536),
+                    dy = int("paperY$i",0,-65536..65536), rgb = int("paperColor$i",0x0f1115,0..0xffffff),
+                    opacity = int("paperAlpha$i",100,0..100)) },
+                rotation = Rotation.entries.find { it.name == map["paperRotation"] } ?: Rotation.MANUAL,
+                manual = int("paperManual",0,0..1), interval = int("paperInterval",10,1..1440),
+                region = map["paperRegion"] as? String ?: "北京", day = int("paperDay",0,0..1),
+                exportOpacity = (map["paperExport"] as? Int)?.coerceIn(0,100),
+            )
+        }
+    }
+}
+
+internal fun paintWallpaper(canvas: Canvas, view: CastViewport, sheet: Sheet, enabled: Boolean, pic: Photo?, opacity: Int) {
+    val color = sheet.rgb or 0xff000000.toInt()
+    val alpha = (255 * opacity / 100f).roundToInt()
+    canvas.drawColor(if (enabled && sheet.mode == Placement.SOLID) 0xff0f1115.toInt() else color)
+    if (!enabled) return
+    val paint = Paint(Paint.FILTER_BITMAP_FLAG)
+    if (sheet.mode == Placement.SOLID) {
+        paint.color = color
+        paint.alpha = alpha
+        canvas.drawRect(0f,0f,view.width.toFloat(),view.height.toFloat(),paint)
+    } else if (pic != null) {
+        val b = sheet.rect(view.width,view.height,pic.originalW,pic.originalH)
+        paint.alpha = alpha
+        canvas.drawBitmap(pic.bitmap,null,RectF(b.x.toFloat(),b.y.toFloat(),b.x.toFloat()+b.w,b.y.toFloat()+b.h),paint)
+    }
+}

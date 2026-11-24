@@ -1,10 +1,6 @@
 package io.github.iamr0s.carvex
 
 import android.content.Context
-import android.content.Intent
-import android.graphics.Bitmap
-import android.graphics.BitmapFactory
-import android.net.Uri
 import androidx.core.content.edit
 import io.github.iamr0s.carvex.session.CanvasLayout
 import io.github.iamr0s.carvex.session.CanvasSize
@@ -15,28 +11,6 @@ internal class BoxProjectionPrefs(private val context: Context) {
         get()=prefs.getBoolean("phoneMic",false)
         set(value){prefs.edit().putBoolean("phoneMic",value).apply()}
     fun read():CanvasLayout=storedLayout(prefs.all)
-    fun wallpaper(uri:Uri?):Boolean {
-        val old=prefs.getString("wallpaper",null)
-        if(uri!=null && runCatching{context.contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)}.isFailure)return false
-        prefs.edit().putString("wallpaper",uri?.toString()).apply()
-        if(old!=null && old!=uri?.toString())runCatching{context.contentResolver.releasePersistableUriPermission(Uri.parse(old),Intent.FLAG_GRANT_READ_URI_PERMISSION)}
-        return true
-    }
-    fun background(limit:Int):Bitmap? {
-        if(limit<1)return null
-        fun decode(uri:String?):Bitmap? {
-            fun open()=if(uri==null)context.assets.open("geom-backdrop.jpg") else context.contentResolver.openInputStream(Uri.parse(uri))
-            val opt=BitmapFactory.Options().apply{inJustDecodeBounds=true}
-            open()?.use{BitmapFactory.decodeStream(it,null,opt)}
-            if(opt.outWidth<1 || opt.outHeight<1)return null
-            opt.inJustDecodeBounds=false
-            var sample=1
-            while(maxOf(opt.outWidth,opt.outHeight).toLong()>limit.toLong()*sample || opt.outWidth.toLong()*opt.outHeight/sample/sample>4_000_000L)sample*=2
-            opt.inSampleSize=sample
-            return open()?.use{BitmapFactory.decodeStream(it,null,opt)}
-        }
-        return prefs.getString("wallpaper",null)?.let{runCatching{decode(it)}.getOrNull()}?:decode(null)
-    }
     fun save(layout:CanvasLayout) {
         prefs.edit {
             keys.zip(numbers(layout)).forEach{(key,value)->if(value==null)remove(key) else putInt(key,value)}

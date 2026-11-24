@@ -39,7 +39,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
             ?: error("No host plugin registered for flavor ${brand.id}")
         plugin.create(context, events)
     }, GlobalContext.get().get(), castViewport=if(brand.id=="xiaomi") ({ BoxProjectionPrefs(service).read() }) else null,
-        backdrop=if(brand.id=="xiaomi") BoxProjectionPrefs(service)::background else null,
+        backdrop=if(brand.id=="xiaomi") io.github.iamr0s.carvex.wallpaper.Wallpapers(service) else null,
         preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic},
         encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()})
 

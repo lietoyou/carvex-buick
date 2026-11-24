@@ -21,7 +21,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     /** Builds the GPU front surface. It is the only way a still picture gets back into the encoder
      *  when the source is not ours to repaint, but it costs a full-screen blit per frame and adds
      *  three to four frames of latency, so it is opt-in and off by default. */
-    private val frontSurface:Boolean,viewport:CastViewport?=null,background:((Int)->android.graphics.Bitmap?)?=null,
+    private val frontSurface:Boolean,viewport:CastViewport?=null,background:BackdropSource?=null,
     keyframeInterval:Int,avc:AvcOptions=AvcOptions.automatic,private val logAvc:(String)->Unit={}):AutoCloseable {
     companion object {
         /** Cadence of the still-picture media heartbeat. A picture can stay still for a long time,

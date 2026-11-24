@@ -80,9 +80,12 @@ fun SettingsPage(
     ) {
         ScreenTitle(stringResource(R.string.nav_settings))
         if(io.github.iamr0s.carvex.BuildConfig.FLAVOR=="xiaomi"){
-            VideoSizeSettings()
+            val context = androidx.compose.ui.platform.LocalContext.current
+            var layout by remember(context) { mutableStateOf(io.github.iamr0s.carvex.BoxProjectionPrefs(context).read()) }
+            VideoSizeSettings { layout = it }
             EncodingSettingsPanel()
-            ProjectionOptions()
+            WallpaperSettings(layout)
+            PhoneMicSettings()
         }
 
         // Local device name + switches

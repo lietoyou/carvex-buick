@@ -1,0 +1,64 @@
+package io.github.iamr0s.carvex.wallpaper
+
+import io.github.iamr0s.carvex.session.*
+import java.time.Instant
+import org.junit.Assert.*
+import org.junit.Test
+
+class WallpaperTest {
+    @Test fun legacyDocumentBecomesSlotOneAndSlotsStayIndependent() {
+        val old=Wallpapers.from(mapOf("wallpaper" to "content://example/old"))
+        assertEquals("content://example/old",old.sheets[0].uri)
+        assertEquals(Placement.STRETCH,old.sheets[0].mode)
+        assertNull(old.sheets[1].uri)
+        val two=old.withSheet(1,Sheet(uri="content://example/new",mode=Placement.FREE,dx=21))
+        assertEquals(old.sheets[0],two.sheets[0])
+        assertEquals(21,two.sheets[1].dx)
+        assertEquals(100,two.sheets[1].opacity)
+        assertNull(two.exportOpacity)
+        assertEquals(two.sheets,two.copy(exportOpacity=25).sheets)
+    }
+
+    @Test fun geometryUsesOriginalPixelsAndClampsCoveredEdges() {
+        val s=Sheet(mode=Placement.FREE,dx=-10,dy=3)
+        assertEquals(Box(40,28,100,50),s.rect(200,100,100,50))
+        assertEquals(Box(-10,3,200,100),s.copy(zoom=200).rect(200,100,100,50))
+        assertEquals(Box(-100,0,200,100),s.copy(mode=Placement.COVER,dx=-500).rect(100,100,200,100))
+        assertEquals(-50,s.copy(mode=Placement.COVER,dx=-500).clampOffset(100,100,200,100).dx)
+        assertEquals(Box(0,0,100,100),s.copy(mode=Placement.STRETCH,zoom=300).rect(100,100,200,100))
+    }
+
+    @Test fun exportWaitsForBothSizesAndConvertsLowerLeftToTopLeft() {
+        val w=CanvasSize(1920,900)
+        val h=CanvasSize(1280,720)
+        assertNull(CanvasLayout().explicitViewport())
+        assertNull(CanvasLayout(content=h).explicitViewport())
+        assertNull(CanvasLayout(canvas=w).explicitViewport())
+        val view=CanvasLayout(w,h,160,25).explicitViewport()!!
+        assertEquals(Box(160,155,1280,720),view.cropBox())
+        assertEquals(Box(0,0,1920,900),CastViewport(1920,900,1920,900,0,0).cropBox())
+    }
+
+    @Test fun timerSwitchesOnClockBoundariesWithoutReconnecting() {
+        val timer=WallpaperBook(rotation=Rotation.TIMER,interval=5,manual=1)
+        assertEquals(0,timer.slot(299999))
+        assertEquals(1,timer.slot(300000))
+        assertEquals(0,timer.slot(600000))
+        assertEquals(1,timer.copy(rotation=Rotation.MANUAL).slot(0))
+    }
+
+    @Test fun daylightCanSpanUtcMidnightAndHonorsDaySlotIncludingPolarRegions() {
+        val sun=WallpaperBook(rotation=Rotation.SOLAR,region="北京市",day=1)
+        fun time(clock:String)=Instant.parse("2026-06-21T${clock}:00Z").toEpochMilli()
+        assertEquals(1,sun.slot(time("23:55")))
+        assertEquals(1,sun.slot(time("04:00")))
+        assertEquals(0,sun.slot(time("16:00")))
+        assertEquals(0,sun.copy(day=0).slot(time("04:00")))
+        assertEquals(1,sun.copy(region="-89, 0").slot(time("16:00")))
+        assertEquals(1,sun.copy(region="89，0").slot(time("16:00")))
+        assertEquals(location("北京市"),location("39.9042,116.4074"))
+        assertNull(location("NaN,0"))
+        assertNull(location("上海市123"))
+        assertNull(location("0,181"))
+    }
+}

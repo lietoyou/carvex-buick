@@ -1,8 +1,6 @@
 package io.github.iamr0s.carvex.ui.page
 
 import androidx.compose.foundation.layout.*
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -25,7 +23,7 @@ private fun CanvasLayout.editFields() =
     BoxProjectionPrefs.numbers(this).mapTo(ArrayList<String>(6)) { it?.toString().orEmpty() }
 
 @Composable
-internal fun VideoSizeSettings() {
+internal fun VideoSizeSettings(onSaved: (CanvasLayout) -> Unit) {
     val context = LocalContext.current
     val store = remember(context) { BoxProjectionPrefs(context) }
     var saved by remember(store) { mutableStateOf(store.read()) }
@@ -71,6 +69,7 @@ internal fun VideoSizeSettings() {
                     layout?.let {
                         store.save(it)
                         saved = it
+                        onSaved(it)
                         fields = it.editFields()
                         focus.clearFocus()
                     }
@@ -84,21 +83,12 @@ internal fun VideoSizeSettings() {
 }
 
 @Composable
-internal fun ProjectionOptions() {
+internal fun PhoneMicSettings() {
     val context=LocalContext.current
     val store=remember(context){BoxProjectionPrefs(context)}
     var phoneMic by remember{mutableStateOf(store.phoneMic)}
-    var selectionFailed by remember{mutableStateOf(false)}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()){uri->
-        if(uri!=null)selectionFailed=!store.wallpaper(uri)
-    }
-    SectionLabel(stringResource(R.string.box_projection_options))
+    SectionLabel(stringResource(R.string.paper_mic_title))
     Panel {
-        FlowRow{
-            TextButton(onClick={picker.launch(arrayOf("image/*"))}){Text(stringResource(R.string.box_wallpaper))}
-            TextButton(onClick={store.wallpaper(null);selectionFailed=false}){Text(stringResource(R.string.box_default_wallpaper))}
-        }
-        if(selectionFailed)Text(stringResource(R.string.box_wallpaper_failed),color=MaterialTheme.colorScheme.error)
         SwitchRow(stringResource(R.string.box_phone_mic),phoneMic){phoneMic=it;store.phoneMic=it}
     }
 }

@@ -20,6 +20,14 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.*
+import kotlinx.coroutines.flow.Flow
+
+fun interface BackdropSource {
+    /** Each bitmap is owned by the collector; decoding happens off the encoder and EGL threads. */
+    fun frames(view:CastViewport, limit:Int):Flow<Bitmap>
+}
 
 /** Front surface between the picture source and the encoder input surface.
  *
@@ -85,8 +93,11 @@ class EncoderFrontSurface private constructor(
                 GLES20.glClearColor(15f/255,17f/255,21f/255,1f)
                 GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
                 backdrop?.let{
-                    GLES20.glViewport(0,0,width,height)
-                    paint(it.program,GLES20.GL_TEXTURE_2D,it.texture,it.sampler,it.matrix,BITMAP_MATRIX)
+                    it.update(log)
+                    if(it.ready) {
+                        GLES20.glViewport(0,0,width,height)
+                        paint(it.program,GLES20.GL_TEXTURE_2D,it.texture,it.sampler,it.matrix,BITMAP_MATRIX)
+                    }
                 }
                 GLES20.glViewport(viewport.left,viewport.bottom,viewport.inputWidth,viewport.inputHeight)
             }
@@ -119,7 +130,7 @@ class EncoderFrontSurface private constructor(
         val release=Runnable{
             try {
                 texture.setOnFrameAvailableListener(null)
-                backdrop?.let{GLES20.glDeleteTextures(1,intArrayOf(it.texture),0);GLES20.glDeleteProgram(it.program)}
+                backdrop?.close()
                 GLES20.glDeleteProgram(program)
                 EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
                 runCatching{EGL14.eglDestroySurface(display,window)}
@@ -136,7 +147,35 @@ class EncoderFrontSurface private constructor(
     }
 
     companion object {
-        private data class Backdrop(val texture:Int,val program:Int,val sampler:Int,val matrix:Int)
+        private class Backdrop(val texture:Int,val program:Int,val sampler:Int,val matrix:Int) {
+            private val next = AtomicReference<Bitmap?>()
+            private var job:Job? = null
+            var ready = false
+                private set
+            fun start(source:BackdropSource, view:CastViewport, limit:Int, log:(String)->Unit) {
+                job = CoroutineScope(Dispatchers.IO).launch {
+                    try { source.frames(view,limit).collect { next.getAndSet(it)?.recycle() } }
+                    catch(e:CancellationException){ throw e }
+                    catch(_:Exception){ log("backdrop-unavailable") }
+                    catch(_:OutOfMemoryError){ log("backdrop-unavailable") }
+                }.also { it.invokeOnCompletion { next.getAndSet(null)?.recycle() } }
+            }
+            fun update(log:(String)->Unit) {
+                val image = next.getAndSet(null) ?: return
+                try {
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,texture)
+                    GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,image,0)
+                    ready = GLES20.glGetError() == GLES20.GL_NO_ERROR
+                    if(!ready) log("backdrop-unavailable")
+                } catch(_:RuntimeException){ ready=false; log("backdrop-unavailable") }
+                finally { image.recycle() }
+            }
+            fun close() {
+                job?.cancel()
+                GLES20.glDeleteTextures(1,intArrayOf(texture),0)
+                GLES20.glDeleteProgram(program)
+            }
+        }
         private val BITMAP_MATRIX=floatArrayOf(1f,0f,0f,0f,0f,-1f,0f,0f,0f,0f,1f,0f,0f,1f,0f,1f)
         /** EGL_ANDROID_recordable: the surface an encoder consumes. android.opengl.EGL14 does not
          *  expose this attribute as a constant, so it is spelled out here. */
@@ -155,7 +194,7 @@ class EncoderFrontSurface private constructor(
             "void main(){gl_FragColor=texture2D(uSampler,vTexture);}\n"
 
         /** Builds the front surface, or null when this device refuses the EGL setup. */
-        fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:((Int)->Bitmap?)?=null,log:(String)->Unit):EncoderFrontSurface? {
+        fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:BackdropSource?=null,log:(String)->Unit):EncoderFrontSurface? {
             if(width<=0||height<=0)return null
             val thread=HandlerThread("encoder-front").apply{start()}
             val handler=Handler(thread.looper)
@@ -176,7 +215,7 @@ class EncoderFrontSurface private constructor(
             return result
         }
 
-        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,viewport:CastViewport?,background:((Int)->Bitmap?)?,log:(String)->Unit):EncoderFrontSurface? {
+        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,viewport:CastViewport?,background:BackdropSource?,log:(String)->Unit):EncoderFrontSurface? {
             var display:EGLDisplay=EGL14.EGL_NO_DISPLAY
             var context:EGLContext=EGL14.EGL_NO_CONTEXT
             var window:EGLSurface=EGL14.EGL_NO_SURFACE
@@ -211,28 +250,26 @@ class EncoderFrontSurface private constructor(
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_CLAMP_TO_EDGE)
                 GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES,GLES20.GL_TEXTURE_WRAP_T,GLES20.GL_CLAMP_TO_EDGE)
                 program=buildProgram()
-                val backdrop=background?.let{load->runCatching{
-                    val limit=IntArray(1);GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,limit,0)
-                    val bitmap=load(limit[0].coerceAtMost(4096))?:return@runCatching null
-                    try{
+                val limit=IntArray(1)
+                val backdrop=if(background!=null && viewport!=null) runCatching {
+                        GLES20.glGetIntegerv(GLES20.GL_MAX_TEXTURE_SIZE,limit,0)
+                        check(limit[0]>0)
                         val id=IntArray(1);GLES20.glGenTextures(1,id,0)
                         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D,id[0])
                         for(key in intArrayOf(GLES20.GL_TEXTURE_MIN_FILTER,GLES20.GL_TEXTURE_MAG_FILTER))
                             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,key,GLES20.GL_LINEAR)
                         for(key in intArrayOf(GLES20.GL_TEXTURE_WRAP_S,GLES20.GL_TEXTURE_WRAP_T))
                             GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D,key,GLES20.GL_CLAMP_TO_EDGE)
-                        GLUtils.texImage2D(GLES20.GL_TEXTURE_2D,0,bitmap,0)
-                        check(GLES20.glGetError()==GLES20.GL_NO_ERROR)
                         val bg=buildProgram("precision mediump float;uniform sampler2D uSampler;varying vec2 vTexture;void main(){gl_FragColor=texture2D(uSampler,vTexture);}")
                         Backdrop(id[0],bg,GLES20.glGetUniformLocation(bg,"uSampler"),GLES20.glGetUniformLocation(bg,"uMatrix"))
-                    }finally{bitmap.recycle()}
-                }.onFailure{log("backdrop-unavailable")}.getOrNull()}
+                }.onFailure{log("backdrop-unavailable")}.getOrNull() else null
                 val texture=SurfaceTexture(textureId).apply{setDefaultBufferSize(viewport?.inputWidth?:width,viewport?.inputHeight?:height)}
                 val created=EncoderFrontSurface(width,height,thread,handler,log,display,context,window,texture,textureId,
                     program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop)
                 // The listener runs on the GL thread, so a submission and the blit that answers it never
                 // race; the pending flag collapses a burst into one blit.
                 texture.setOnFrameAvailableListener({created.markFresh()},handler)
+                if(background!=null && viewport!=null) backdrop?.start(background,viewport,minOf(4096,limit[0]),log)
                 return created
             }catch(t:Throwable){
                 log("front-surface-rejected")

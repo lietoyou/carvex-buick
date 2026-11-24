@@ -8,7 +8,27 @@
     <string name="box_auto_size">跟随车机</string>
     <string name="box_layout_hint">每组宽高均可留空以跟随车机。坐标原点是底层画布左下角。保存后，下次连接生效。</string>
     <string name="box_save">保存</string>
-    <string name="box_projection_options">其他投屏设置</string>
+    <string name="paper_title">壁纸设置</string>
+    <string name="paper_mic_title">麦克风</string>
+    <string name="paper_enabled">启用底层壁纸</string>
+    <string name="paper_edit">编辑壁纸</string>
+    <string name="paper_one">图像 1</string><string name="paper_two">图像 2</string>
+    <string name="paper_place">摆放方式</string><string name="paper_free">自由（原图 1:1）</string>
+    <string name="paper_cover">等比铺满</string><string name="paper_stretch">变形铺满</string>
+    <string name="paper_solid">纯色</string><string name="paper_color">底色（#RRGGBB）</string>
+    <string name="paper_alpha">不透明度</string><string name="paper_zoom">缩放</string>
+    <string name="paper_left">左移</string><string name="paper_right">右移</string>
+    <string name="paper_up">上移</string><string name="paper_down">下移</string>
+    <string name="paper_reset">重置位置与缩放</string>
+    <string name="paper_reference">仅供预览。连接车机取得实际尺寸，或手动设置两层画布尺寸后可导出。</string>
+    <string name="paper_geometry">底层 %1$d × %2$d · CarWith %3$d × %4$d，左下角 (%5$d, %6$d)</string>
+    <string name="paper_switch">自动切换</string><string name="paper_manual">固定当前图像</string>
+    <string name="paper_timer">按分钟交替</string><string name="paper_solar">按日出日落</string>
+    <string name="paper_minutes">间隔（1 至 1440 分钟）</string><string name="paper_region">地区名或纬度、经度</string>
+    <string name="paper_day">白天使用</string><string name="paper_export_link">导出沿用投屏不透明度</string>
+    <string name="paper_export_alpha">导出用的不透明度</string><string name="paper_export">导出 CarWith 壁纸</string>
+    <string name="paper_exported">已存入 Pictures/BOXOFF/%1$s，请在 CarWith 壁纸中选择。</string>
+    <string name="paper_export_fail">导出失败，请检查存储空间及画布尺寸。</string>
     <string name="box_invalid">请成对填写宽高（128 至 8192）。底层宽高需为偶数，CarWith 窗口须能完整放入画布。</string>
     <string name="box_reset">恢复跟随车机</string>
     <string name="box_wallpaper">选择壁纸</string><string name="box_default_wallpaper">原包壁纸</string>

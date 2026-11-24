@@ -48,7 +48,7 @@ class SessionController(
     /** 由 `:app` 注入的协议栈；编排层只按它声明的能力决策，不认识具体协议实现。 */
     private val protocol:ProtocolStack,
     private val castViewport:(()->CanvasLayout)?=null,
-    private val backdrop:((Int)->android.graphics.Bitmap?)?=null,
+    private val backdrop:BackdropSource?=null,
     private val preferPhoneMic:()->Boolean={false},
     private val encodingSettings:()->EncodingSettings={EncodingSettings()}) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
