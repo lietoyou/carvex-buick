@@ -31,7 +31,8 @@ data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
     /** Accepted 43/01 snapshot survives selecting a different discovered endpoint. */
     val startSession:BootstrapEndpoint?=endpoint?.takeIf{it.source==SecurityEntry.IAP_START},
     /** Current-link identity updates; never inherited as authentication by a new link. */
-    val identification:AcceptedIdentification?=null) {
+    val identification:AcceptedIdentification?=null,
+    val wifiChannel:Int?=null) {
     constructor(ssid:String,password:String,security:Int,address:String,port:Int,receiver:String,publicKey:ByteArray?,
                 receiverCanReceive:Set<Int> =emptySet()):this(ssid,password,security,
         BootstrapEndpoint(address,port,receiver,publicKey),receiverCanReceive)
@@ -61,7 +62,8 @@ data class WifiBootstrap(val ssid:String,val password:String,val security:Int,
             val security=requireNotNull(announcement.security)
             val password=announcement.password?:if(security==0)"" else
                 throw WifiConfigurationException(2,WifiConfigurationProblem.MISSING_FIELD)
-            return WifiBootstrap(requireNotNull(announcement.ssid),password,security,null,received.toSet())
+            return WifiBootstrap(requireNotNull(announcement.ssid),password,security,null,received.toSet(),
+                wifiChannel=announcement.channel)
         }
     }
 }
@@ -954,7 +956,7 @@ object Bootstrap {
         if(security !in setOf(0,2,3,4))wifi.fail(4,StartSessionProblem.UNSUPPORTED_SECURITY)
         if(security!=0&&password.toByteArray(Charsets.UTF_8).size !in 8..63)
             wifi.fail(1,StartSessionProblem.INVALID_PASSPHRASE_LENGTH)
-        return WifiBootstrap(ssid,password,security,null)
+        return WifiBootstrap(ssid,password,security,null,wifiChannel=wifi.optional(2)?.let{it[0].toInt() and 255})
     }
     private fun wifiConfigNormalized(normalized:IapFields,announcement:WifiAnnouncement?,experimentalCompatibility:Boolean,log:(String)->Unit):WifiBootstrap {
         val top=StartSessionFields(normalized)
@@ -968,8 +970,7 @@ object Bootstrap {
         val addresses=wifi.addresses(3,experimentalCompatibility,log)
         val address=addresses.first()
         val security=wifi.byte(4)
-        // Channel selection is still owned by Android. 4301 version/auth declarations
-        // are validated and retained separately; they do not establish authentication.
+        // A channel is a Wi-Fi selection hint, not peer identity.
         val channel=wifi.optional(2)?.let{raw->raw[0].toInt() and 255}
         log("4301 optional fields: channel="+channel+" "+peerInfo+"; retained, not an authentication result")
         val port=top.port(2)
@@ -989,16 +990,43 @@ object Bootstrap {
         // Construct the complete endpoint before the default startSession snapshot.
         // copy(endpoint=...) alone would otherwise retain an incomplete startSession.
         val endpoint=BootstrapEndpoint(address,port,receiver,pub,addresses=addresses,startSessionPeerInfo=peerInfo)
-        val result=WifiBootstrap(ssid,password,security,endpoint)
+        val result=WifiBootstrap(ssid,password,security,endpoint,wifiChannel=channel)
         // Credentials may match, but ready/authentication/metadata belong to this exchange.
         // Network lease reuse must never replace the newly accepted 43/01 snapshot.
         return result
     }
-    suspend fun network(context:Context,b:WifiBootstrap,r:Resources,log:(String)->Unit,onFailure:(Throwable)->Unit):NetworkPath = suspendCancellableCoroutine{cont->
+    suspend fun network(context:Context,b:WifiBootstrap,r:Resources,log:(String)->Unit,onFailure:(Throwable)->Unit,
+        vehicleRequest:VehicleWifiRequest?=null):NetworkPath = suspendCancellableCoroutine{cont->
+        val modes3B=vehicleRequest!=null
         val cm=context.getSystemService(ConnectivityManager::class.java)
         val stopped=java.util.concurrent.atomic.AtomicBoolean(false)
         val completion=java.util.concurrent.atomic.AtomicBoolean(false)
         val cancellationRegistration=java.util.concurrent.atomic.AtomicReference<CallbackRegistration?>()
+        fun wifiFacts(n:Network,c:NetworkCapabilities?,p:LinkProperties?,source:String) {
+            if(!modes3B)return
+            val active=runCatching{cm.activeNetwork}.getOrNull()
+            val defaults=active?.let{runCatching{cm.getNetworkCapabilities(it)}.getOrNull()}
+            val via=when {
+                active==null->"none"
+                defaults?.hasTransport(NetworkCapabilities.TRANSPORT_VPN)==true->"vpn"
+                defaults?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)==true->"wifi"
+                defaults?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)==true->"cellular"
+                else->"other"
+            }
+            log("Wi-Fi path source=$source internet=${c?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)}"+
+                " validated=${c?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)}"+
+                " defaultTransport=$via selectedIsDefault=${active==n} defaultRoute=${p?.routes?.any{it.isDefaultRoute}} dnsCount=${p?.dnsServers?.size}")
+        }
+        fun matchesVehicle(c:NetworkCapabilities,p:LinkProperties):Boolean {
+            val ssid=(c.transportInfo as? android.net.wifi.WifiInfo)?.ssid
+            return VehicleWifiMatch.matches(b.ssid,ssid,b.startSession?.addresses.orEmpty(),modes3B && b.authentication?.accepted(true)==true){addr->
+                if(p.routes.any{it.isDefaultRoute && it.gateway==addr})return@matches true
+                val iface=p.interfaceName?.let(NetworkInterface::getByName)?:return@matches false
+                val scoped=Inet6Address.getByAddress(null,addr.address,iface)
+                // Link-local ICMP/echo only; do not open a second CarPlay control session.
+                scoped.isReachable(iface,1,650)
+            }
+        }
         fun complete(path:NetworkPath){if(!stopped.get()&&completion.compareAndSet(false,true))cont.resume(path)}
         fun reject(error:Throwable){if(completion.compareAndSet(false,true))cont.resumeWithException(error)}
         // Resource teardown can race Android's callback executor. Claim completion
@@ -1008,13 +1036,20 @@ object Bootstrap {
         // 已经连在目标 SSID 上时直接复用现有网络：再发一次 specifier 会触发重新关联，
         // 打断正在使用的链路（现场表现为后续 TCP 连接 8 秒超时）。4301 给的凭据与此一致。
         runCatching{
-            val active=cm.activeNetwork
-            val caps=active?.let{cm.getNetworkCapabilities(it)}
-            if(active!=null&&caps!=null&&caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)){
-                val current=(caps.transportInfo as? android.net.wifi.WifiInfo)?.ssid?.trim('"')
+            val default=cm.activeNetwork
+            // One snapshot, then register a lifetime callback for the chosen handle. Prefer
+            // the default, then validated Wi-Fi, before considering a local-only vehicle WLAN.
+            @Suppress("DEPRECATION")
+            val existing=if(modes3B)(listOfNotNull(default)+cm.allNetworks.sortedByDescending{
+                cm.getNetworkCapabilities(it)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)==true
+            }).distinct() else listOfNotNull(default)
+            for(active in existing){
+                val caps=cm.getNetworkCapabilities(active)?:continue
+                if(!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI))continue
                 val properties=cm.getLinkProperties(active)
-                if(!current.isNullOrEmpty()&&current==b.ssid&&properties!=null&&
-                    NetworkLinkReadiness.isReady(properties.interfaceName,properties.linkAddresses.map{it.address})){
+                if(properties!=null&&NetworkLinkReadiness.isReady(properties.interfaceName,properties.linkAddresses.map{it.address})&&
+                    (!modes3B||!caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))&&
+                    runCatching{matchesVehicle(caps,properties)}.getOrDefault(false)){
                     val monitoring=java.util.concurrent.atomic.AtomicBoolean(true)
                     val monitor=object:ConnectivityManager.NetworkCallback(){
                         override fun onLost(network:Network){if(monitoring.get()&&!stopped.get()&&network==active)onFailure(java.io.IOException("Reused Wi-Fi lease lost"))}
@@ -1035,6 +1070,7 @@ object Bootstrap {
                         throw java.io.IOException("Wi-Fi reuse lease changed before monitoring")
                     }
                     log("Wi-Fi already on requested network with usable local addresses; reusing current network")
+                    wifiFacts(active,caps,fresh,"reuse")
                     complete(NetworkPath(active,fresh))
                     return@suspendCancellableCoroutine
                 }
@@ -1042,13 +1078,18 @@ object Bootstrap {
         }.onFailure{
             log("Wi-Fi reuse check failed: "+it.javaClass.simpleName)}
         if(stopped.get()||!cont.isActive)return@suspendCancellableCoroutine
+        val preferred=if(modes3B && Build.VERSION.SDK_INT>=34 && runCatching{
+                context.getSystemService(android.net.wifi.WifiManager::class.java).maxNumberOfChannelsPerNetworkSpecifierRequest>0
+            }.getOrDefault(false)) VehicleWifiMatch.preferredMhz(b.wifiChannel) else null
         val spec=WifiNetworkSpecifier.Builder().setSsid(b.ssid).apply{
             when(b.security){0->Unit;2,3->setWpa2Passphrase(b.password);4->setWpa3Passphrase(b.password)}
+            if(preferred!=null && Build.VERSION.SDK_INT>=34)setPreferredChannelsFrequenciesMhz(intArrayOf(preferred))
         }.build()
         val request=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).setNetworkSpecifier(spec).build()
         val callback=object:ConnectivityManager.NetworkCallback(){
             private var selected:Network?=null
+            private var caps:NetworkCapabilities?=null
             private var properties:LinkProperties?=null
             private var accessBlocked:Boolean?=null
             private var delivered=false
@@ -1057,16 +1098,21 @@ object Bootstrap {
                 if(stopped.get()||delivered||!cont.isActive||!NetworkLinkReadiness.isReady(p.interfaceName,p.linkAddresses.map{it.address}))return
                 // A policy callback is diagnostic; attempt the selected Wi-Fi sockets even with VPN.
                 delivered=true;log("Wi-Fi callbacks ready; interface="+p.interfaceName+" reportedBlocked="+accessBlocked)
+                wifiFacts(n,caps,p,"request")
                 complete(NetworkPath(n,p))
             }
             override fun onAvailable(network:Network){
                 if(stopped.get())return
                 if(delivered&&selected!=network){onFailure(java.io.IOException("Wi-Fi network replaced"));return}
-                selected=network;properties=null;accessBlocked=null
+                selected=network;properties=null;caps=null;accessBlocked=null
                 log("Wi-Fi available; waiting for link properties")
             }
             override fun onCapabilitiesChanged(network:Network,c:NetworkCapabilities){
-                if(network==selected)log("Wi-Fi capabilities: internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)+" restricted="+!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED))
+                if(network==selected){
+                    caps=c
+                    log("Wi-Fi capabilities: internet="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)+" validated="+c.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)+" restricted="+!c.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED))
+                    ready()
+                }
             }
             override fun onLinkPropertiesChanged(network:Network,p:LinkProperties){if(network==selected){
                 properties=p
@@ -1079,14 +1125,18 @@ object Bootstrap {
                 // Do not stop a live attempt on VPN/policy changes; actual socket I/O decides.
                 ready()
             }
-            override fun onUnavailable(){if(!stopped.get())reject(java.io.IOException("Wi-Fi request unavailable"))}
+            override fun onUnavailable(){if(!stopped.get())reject(if(modes3B)VehicleWifiUnavailable() else java.io.IOException("Wi-Fi request unavailable"))}
             override fun onLost(network:Network){if(!stopped.get()&&network==selected){
                 val error=java.io.IOException("Wi-Fi lost")
                 if(delivered)onFailure(error)else reject(error)
             }}
         }
         val registration=r.own(CallbackRegistration(
-            {cm.requestNetwork(request,callback)},
+            {
+                vehicleRequest?.claim()
+                if(modes3B)log("Wi-Fi requesting exact vehicle SSID; preferredMHz=${preferred?:"unspecified"}; system may ask for approval")
+                cm.requestNetwork(request,callback)
+            },
             {cm.unregisterNetworkCallback(callback)}))
         r.own(AutoCloseable{
             stopped.set(true)

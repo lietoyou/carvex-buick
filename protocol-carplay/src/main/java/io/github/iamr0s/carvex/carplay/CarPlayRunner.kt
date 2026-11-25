@@ -78,8 +78,8 @@ class CarPlayRunner(
     )
 
     /** 加入车机 Wi-Fi 并准备网络路径。 */
-    suspend fun openNetwork(bootstrap: WifiBootstrap, onFailure: (Throwable) -> Unit): NetworkPath =
-        Bootstrap.network(context, bootstrap, resources, host::log, onFailure)
+    suspend fun openNetwork(bootstrap: WifiBootstrap, onFailure: (Throwable) -> Unit,request:VehicleWifiRequest?): NetworkPath =
+        Bootstrap.network(context, bootstrap, resources, host::log, onFailure, request)
 
     suspend fun prepareNetwork(bootstrap:WifiBootstrap,handoff:IapNetworkHandoff,
         join:suspend(WifiBootstrap)->NetworkPath):NetworkHandoffPipeline.Ready<NetworkPath,CarPlayControlPublication> {
@@ -102,7 +102,8 @@ class CarPlayRunner(
                         requireNotNull(metadata.deviceId),metadata.publicKey,metadata)
                 }finally{resources.release(discovery)}
             })
-        return pipeline.open(bootstrap)
+        // A late 4301 may already identify the vehicle WLAN before the first Android request.
+        return pipeline.open(if(modes3B)handoff.configuration()?:bootstrap else bootstrap)
     }
 
     /** 构造 AirSession；媒体管线仍由编排层通过返回对象驱动（A 方案）。

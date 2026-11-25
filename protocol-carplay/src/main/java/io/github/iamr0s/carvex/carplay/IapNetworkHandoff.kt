@@ -81,7 +81,8 @@ class IapNetworkHandoff(
         if(committed){log("Handoff input after endpoint commitment; live session unchanged");return}
         val endpoint=candidate.endpoint?:old?.endpoint
         val base=accepted?:old?:candidate
-        val next=base.copy(endpoint=endpoint,startSession=candidate.startSession?:old?.startSession)
+        val next=base.copy(endpoint=endpoint,startSession=candidate.startSession?:old?.startSession,
+            wifiChannel=candidate.wifiChannel?:old?.wifiChannel?:base.wifiChannel)
         state.value=State(next)
         log("Handoff input="+source+" networkReady=true endpointReady="+(endpoint!=null))
     }

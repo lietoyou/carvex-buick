@@ -89,11 +89,12 @@ class SessionController(
         if(adapter==null||!adapter.isEnabled){reject("蓝牙未开启：请先在系统设置中打开蓝牙，再回到本页连接");return}
         job=scope.launch {
             var attempt=0
+            val wifiRequest=if(modes3B)VehicleWifiRequest() else null
             while(isActive){
                 if(attempt<Int.MAX_VALUE)attempt++
                 if(!isActive)break
                 val id=BridgeStore.begin(attempt)
-                try { attempt(id,options,fromHost);break }
+                try { attempt(id,options,fromHost,wifiRequest);break }
                 catch(t:kotlinx.coroutines.CancellationException){throw t}
                 catch(t:Exception){
                     currentCoroutineContext().ensureActive()
@@ -108,7 +109,7 @@ class SessionController(
                         TransportErrorCategory.INTERFACE_BIND_FAILED,
                         TransportErrorCategory.AUTH_FAILED,TransportErrorCategory.IDENTIFICATION_REJECTED)
                     val terminal=(t is IapStartupTimeout)||terminalTransport||t is PairUnsupported||t is SecurityException||t is IllegalArgumentException||t is IllegalStateException||
-                        accessoryRejected||t is DigestRequired
+                        accessoryRejected||t is DigestRequired||t is VehicleWifiUnavailable
                     if(terminal){
                         BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail="在 "+it.stage.title+" 阶段失败",error=BridgeStore.redact(t.message?:t.javaClass.simpleName))}
                         break
@@ -126,7 +127,7 @@ class SessionController(
         catch(t:Throwable){BridgeStore.log(id,"Local display unavailable: "+t.javaClass.simpleName+" "+(t.message?:""));null}
     }
     private fun reject(s:String){val id=BridgeStore.begin(0);BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail=s,error=s)};BridgeStore.log(id,s)}
-    private suspend fun attempt(id:String,o:Options,fromHost:Boolean):Unit=withContext(Dispatchers.IO) {
+    private suspend fun attempt(id:String,o:Options,fromHost:Boolean,wifiRequest:VehicleWifiRequest?):Unit=withContext(Dispatchers.IO) {
         val r=Resources{trace->
             BridgeStore.log(id,"Resource close type="+trace.type+" elapsedMs="+trace.elapsedMs+" error="+trace.error)
         }
@@ -176,7 +177,10 @@ class SessionController(
             BridgeStore.update(id){it.enterPhase(stage)}
             BridgeStore.log(id,"stage "+stage.name)
             BridgeStore.log(id,ProtocolTrace.event(stage.name,"session","local","stage","start"))
-            val timeout=timer.schedule({failure(java.net.SocketTimeoutException(stage.name+" deadline"))},millis,TimeUnit.MILLISECONDS)
+            val timeout=timer.schedule({
+                failure(if(stage==Stage.WIFI && wifiRequest?.used==true)VehicleWifiUnavailable()
+                    else java.net.SocketTimeoutException(stage.name+" deadline"))
+            },millis,TimeUnit.MILLISECONDS)
             try {
                 val result=block();if(failed.isCompleted)throw failed.await();return result
             }catch(t:Exception){
@@ -702,7 +706,7 @@ class SessionController(
                 catch(t:Exception){if(isActive&&!ended.get())sourceFailure.get().invoke(t)}
             }
             val networkReady=runner.prepareNetwork(bootstrap,networkHandoff){configuration->
-                phase(Stage.WIFI,45000){runner.openNetwork(configuration,::failure)}
+                phase(Stage.WIFI,45000){runner.openNetwork(configuration,::failure,wifiRequest)}
             }
             val network=networkReady.network
             bootstrap=networkReady.bootstrap

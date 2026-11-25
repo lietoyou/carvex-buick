@@ -31,7 +31,7 @@ class BootstrapConfigTest {
         assertEquals(7000,bootstrap.port)
         assertEquals("receiver-id",bootstrap.receiver)
     }
-    /** Channel stays diagnostic; mutualAuth is retained without implying authentication. */
+    /** A join hint does not imply authentication. */
     @Test fun optionalChannelAndMutualAuthPreserveTheSourceSnapshot(){
         val wifi=IapWire.fields(listOf(
             0 to IapWire.cstring("CAR-1"),1 to IapWire.cstring("password1"),
@@ -44,6 +44,9 @@ class BootstrapConfigTest {
         assertEquals("CAR-1",bootstrap.ssid)
         assertEquals(7000,bootstrap.port)
         assertTrue(logs.any{it.contains("channel=11")&&it.contains("mutualAuth=true")})
+        assertEquals(11,bootstrap.wifiChannel)
+        assertEquals(11,Bootstrap.networkConfig(StartSessionSyntax.normalize(fields)).wifiChannel)
+        assertNull(Bootstrap.wifiConfig(start(),null,bootstrap){}.wifiChannel)
         assertEquals(true,bootstrap.startSession!!.startSessionPeerInfo!!.supportsMutualAuthentication)
         assertSame(bootstrap.endpoint,bootstrap.startSession)
         assertNull(bootstrap.authentication)
