@@ -16,13 +16,6 @@ class MusicChannelTest {
         AudioCapabilities.Entry(100,"alert",null,0x4000L),
         AudioCapabilities.Entry(100,"speechRecognition",0x40L,0x40L))
 
-    @Test fun savedPurposeDistinguishesTheTwoMainRoutesAndPreservesOldSelections(){
-        for(channel in MusicChannel.entries)assertSame(channel,MusicChannel.fromPreference(channel.label,102))
-        assertSame(MusicChannel.MAIN_HIGH,MusicChannel.fromPreference(null,102))
-        for(type in listOf(-1,0,100,101,103))assertSame(MusicChannel.MAIN,MusicChannel.fromPreference(null,type))
-        assertSame(MusicChannel.MAIN,MusicChannel.fromPreference("unknown",102))
-    }
-
     @Test fun contradictoryFormatPreferencesCannotSwitchMusicChannel(){
         for((channel,codec) in listOf(MusicChannel.MAIN to Codec.PCM16,MusicChannel.MAIN_HIGH to Codec.AAC_LC,
                 MusicChannel.COMPATIBILITY to Codec.PCM16)){

@@ -8,7 +8,7 @@ import java.io.IOException
  * the previous teardown is acknowledged. An unconfirmed close poisons that type for this session.
  * Existing concurrent open purposes are preserved for capability negotiation; this gate does not
  * claim the receiver isolates such streams when its teardown descriptor contains only type. */
-class AudioStreamLifecycle : AutoCloseable {
+class AudioStreamLifecycle(private val exclusiveTypes:Boolean=false) : AutoCloseable {
     class Lease internal constructor(val type:Int,val purpose:String,val id:Long) {
         internal var closing=false
         internal val completion=CompletableDeferred<Unit>()
@@ -25,6 +25,7 @@ class AudioStreamLifecycle : AutoCloseable {
                 check(!closed){"Audio session closed"}
                 val pending=leases.values.filter{it.type==type&&it.closing}
                 if(pending.isEmpty()){
+                    check(!exclusiveTypes||leases.values.none{it.type==type}){"Audio type=$type already reserved"}
                     check(!leases.containsKey(type to purpose)){"Audio stream type=$type/$purpose already has a session"}
                     return Lease(type,purpose,id).also{leases[type to purpose]=it}
                 }

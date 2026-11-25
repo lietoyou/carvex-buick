@@ -6,7 +6,6 @@ import org.junit.Test
 class EncodingSettingsTest {
     @Test fun automaticKeepsNegotiatedDefaults() {
         val settings = EncodingSettings()
-        assertEquals("100/media",settings.musicChannel.label)
         assertEquals(60, settings.fpsLimit(60) { error("unnecessary probe") })
         assertEquals(9_100_000, settings.startingBitrate(9_100_000, null))
         assertEquals(1, settings.keyframeInterval(null))

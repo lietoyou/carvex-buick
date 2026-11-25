@@ -13,6 +13,9 @@ import java.io.*
 import java.nio.*
 
 data class Screen(val width:Int,val height:Int,val fps:Int,val uuid:String?,val touchId:String?,val touch:HidTouch?)
+interface CarPlayAudioStream:NegotiatedAudioTransport {
+    suspend fun awaitTeardown()
+}
 class AirSession(private val context:Context,private val path:NetworkPath,private val bootstrap:WifiBootstrap,
     private val options:Options,private val resources:Resources,private val log:(String)->Unit,
     private val input:(TouchSample)->Boolean,
@@ -120,7 +123,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val audioOwnershipLock=Mutex()
     private val audioSetupLock=Mutex()
     /** 本地按 (type, audioType) 查找；不代表对端允许同 type 的不同用途并发。 */
-    private val audioStreams=AudioStreamLifecycle()
+    private val audioStreams=AudioStreamLifecycle(exclusiveTypes=modes3B)
     /** 心跳用：按 category 记已建好的发送端，读它的包数与最后一包时刻。 */
     private val audioTransports=java.util.concurrent.ConcurrentHashMap<Int,NegotiatedAudioTransport>()
     @Volatile private var videoFrames=0L
@@ -974,13 +977,24 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 log(reason);warn(reason)
             }
         }
-    private fun CarPlayAudioPlan.MusicChannel.unavailableMessage()="音乐渠道 $label 无双方支持的输出格式；请在编码设置中切换音乐渠道后重连。"
+    private fun CarPlayAudioPlan.MusicChannel.unavailableMessage()="音乐渠道 $label 无双方支持的输出格式；本次未建立音乐流。"
     /** Who owns main audio right now, for status and logs. */
     fun mainAudioOwner()=audioOwnership.state()
     /** 会话是否具备车机麦克风能力（/info 里 type100 的输入掩码），与“流是否已建立”无关。
      *  CarWith 询问“车机麦克风可用吗”时回答的是能力；流仍按需在语音开始时建立。 */
     fun microphoneInputAvailable():Boolean =
         receiverAudio.any{entry->entry.streamType==100&&entry.inputMask!=null&&entry.inputMask!=0L}
+    private fun supportsSpeechCapture(format:CarPlayAudioPlan.Format):Boolean {
+        if(modes3B && receiverAudio.none{it.streamType==100 && it.audioType=="speechRecognition" &&
+                (it.inputMask?:0L) and (it.outputMask?:0L) and format.bit != 0L})return false
+        return format.codec==CarPlayAudioPlan.Codec.PCM16 ||
+            runCatching{AudioCodecSupport.decoders(format).isNotEmpty()}.getOrDefault(false)
+    }
+    fun canStartDuplexSpeech():Boolean = shared!=null && !stopping &&
+        CarPlayAudioPlan.selectPlayback(receiverAudio,3,PcmFormat(24000,1),requireDuplex=true,
+            supportsCapture=::supportsSpeechCapture,preferredCodec=playbackCodec,preferredRate=playbackSampleRate){
+            runCatching{AudioCodecSupport.encoders(it).isNotEmpty()}.getOrDefault(false)
+        }!=null
     /** Cache real metadata until this Link subscribes. False means no selected update was sent. */
     fun nowPlaying(track:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean =
         nowPlayingPublisher.update(track,replaceMedia)
@@ -993,22 +1007,24 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     fun navigationLaneUpdate(values:List<Pair<Int,ByteArray>>):Boolean =
         if(!NavigationGuidance.active) false else runtime.send(0x5204,NavigationGuidance.laneGuidance(values))
     /** Prefer implemented wireless codec from the announcement; PCM is an explicit compatibility fallback. */
-    suspend fun createAudio(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?=null):NegotiatedAudioTransport = withContext(Dispatchers.IO){
+    suspend fun createAudio(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?=null,
+        stillWanted:()->Boolean={true}):CarPlayAudioStream = withContext(Dispatchers.IO){
         val began=System.nanoTime()
         log("Audio setup gate category=$category phase=wait monoNs=$began")
         audioSetupLock.lock()
         try{
             log("Audio setup gate category=$category phase=entered waitMs="+(System.nanoTime()-began)/1_000_000)
-            createAudioLocked(category,source,onMicrophone)
+            check(stillWanted()){"Host already withdrew audio demand"}
+            createAudioLocked(category,source,onMicrophone,stillWanted)
         }finally{audioSetupLock.unlock()}
     }
-    private suspend fun createAudioLocked(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?):NegotiatedAudioTransport {
+    private suspend fun createAudioLocked(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?,
+        stillWanted:()->Boolean):CarPlayAudioStream {
         check(!stopping){"Audio session stopping"}
         val wantsInput=category==3&&onMicrophone!=null
         val selected=CarPlayAudioPlan.selectPlayback(receiverAudio,category,source,
-            requireDuplex=wantsInput,supportsCapture={format->
-                format.codec==CarPlayAudioPlan.Codec.PCM16||runCatching{AudioCodecSupport.decoders(format).isNotEmpty()}.getOrDefault(false)
-            },excludedRoutes=if(category==2)rejectedPromptRoutes else emptySet(),
+            requireDuplex=wantsInput,supportsCapture=::supportsSpeechCapture,
+            excludedRoutes=if(category!=2)emptySet() else if(modes3B)setOf(CarPlayAudioPlan.alert) else rejectedPromptRoutes,
             preferredCodec=playbackCodec,preferredRate=playbackSampleRate,musicChannel=musicChannel){format->
             val encoders=runCatching{AudioCodecSupport.encoders(format)}.getOrDefault(emptyList())
             log("Audio category="+category+" local "+format.codec+"/"+format.rate+"/"+format.channels+" encoders="+encoders.joinToString())
@@ -1062,7 +1078,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 }
             }catch(t:Throwable){closeError=t}
             try{
-                if(needsTeardown&&!stopping)control.plist("TEARDOWN",connectionPath?:"/",mapOf("streams" to listOf(AudioTeardownDescriptor.forType(route.type))))
+                if(needsTeardown&&!stopping){
+                    control.plist("TEARDOWN",connectionPath?:"/",mapOf("streams" to listOf(AudioTeardownDescriptor.forType(route.type))))
+                    log("Audio TEARDOWN accepted category=$category type=${route.type}/${route.purpose}")
+                }
             }catch(t:Throwable){if(closeError==null)closeError=t else closeError.addSuppressed(t)}
             finally{
                 transportRef.get()?.let{audioTransports.remove(category,it)}
@@ -1113,6 +1132,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 " offeredRED="+offeredRed)
             log("${"CarPlay audio SETUP category="}${category}${" type="}${route.type}${"/"}${route.purpose}${" codec="}${candidate.codec}${" "}${format.rate}${"/"}${format.channels}${"; receiver raw-AU profile"}")
             // 音频流与屏幕流同一条连接 URL（固件：'stup' 不设自己的 URL，回落到连接 URL）。
+            check(stillWanted()){"Host already withdrew audio demand"}
             setupAttempted=true
             val response=control.plist("SETUP",connectionPath?:"/",mapOf("streams" to listOf(description)))
             check(!stopping){"Audio session stopping"}
@@ -1175,7 +1195,11 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             audioTransports[category]=transport
             check(transport.ready&&!released.get()){"Audio transport closed during setup"}
             resources.own(combined)
-            return combined
+            return object:CarPlayAudioStream,NegotiatedAudioTransport by combined {
+                private val closed=java.util.concurrent.atomic.AtomicBoolean(false)
+                override fun close(){if(closed.compareAndSet(false,true))resources.release(combined)}
+                override suspend fun awaitTeardown()=audioStreams.awaitClose(lease)
+            }
         }catch(t:Exception){
             microphone?.close()
             udp.close();rtcp.close();transportRef.get()?.close();released.set(true)
@@ -1187,10 +1211,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             transportRef.get()?.let{audioTransports.remove(category,it)}
             // An explicit refusal is retryable on the next advertised prompt route. A timeout,
             // crypto error or malformed successful response must not trigger another SETUP.
-            if(category==2&&t is RtspClient.StatusException&&t.status in setOf(400,406,415)&&rejectedPromptRoutes.add(route)){
+            if(!modes3B&&category==2&&t is RtspClient.StatusException&&t.status in setOf(400,406,415)&&rejectedPromptRoutes.add(route)){
                 log("Audio prompt route refused type="+route.type+"/"+route.purpose+" status="+t.status+
                     "; local recovery tries the next advertised route")
-                return createAudioLocked(category,source,onMicrophone)
+                return createAudioLocked(category,source,onMicrophone,stillWanted)
             }
             throw t
         }

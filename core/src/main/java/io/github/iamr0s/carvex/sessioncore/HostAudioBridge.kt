@@ -129,6 +129,10 @@ class HostAudioBridge(private val log:(String)->Unit,private val configureRoute:
         }finally{routeLock.unlock()}
     }
     fun categories():Set<Int> = active.get().filterValues{it.transport.ready}.keys
+    fun detach(transport:NegotiatedAudioTransport){
+        active.updateAndGet{routes->routes.filterValues{it.transport!==transport}}
+        transport.close()
+    }
     fun outputEncodings():Map<Int,AudioEncodingInfo> = buildMap {
         for((category,binding) in active.get())if(binding.configured && binding.transport.ready)
             binding.transport.outputEncoding?.let{put(category,it)}

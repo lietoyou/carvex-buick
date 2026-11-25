@@ -1,14 +1,11 @@
 package io.github.iamr0s.carvex.session
 
-import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.MusicChannel
-
 /** Playback preferences sampled once per session. Null means keep the negotiated default. */
 data class EncodingSettings(
     val bitrateMbps: Int? = null,
     val fpsCap: Int? = null,
     val keyframeSeconds: Int? = null,
     val avc: AvcOptions = AvcOptions.automatic,
-    val musicChannel: MusicChannel = MusicChannel.MAIN,
 ) {
     companion object {
         val bitrates = listOf(2, 4, 8, 12, 16, 24)

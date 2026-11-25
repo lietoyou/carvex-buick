@@ -7,6 +7,5 @@
     <string name="encoding_bitrate">H.264 target bitrate</string>
     <string name="encoding_fps">H.264 frame rate limit</string>
     <string name="encoding_keyframe">H.264 keyframe interval</string>
-    <string name="encoding_music_channel">CarPlay music channel</string>
-    <string name="encoding_note">Changes apply on the next connection. The music channel stays as selected. Codec and sample rate depend on what the receiver supports on that channel.</string>
+    <string name="encoding_note">Changes apply on the next connection.</string>
 </resources>

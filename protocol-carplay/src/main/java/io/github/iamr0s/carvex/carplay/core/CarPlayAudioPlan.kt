@@ -15,10 +15,6 @@ object CarPlayAudioPlan {
     enum class MusicChannel(val route:Route) {
         MAIN(mediaLowLatency), MAIN_HIGH(media), COMPATIBILITY(mediaCompatibility);
         val label:String get()="${route.type}/${route.purpose}"
-        companion object {
-            fun fromPreference(label:String?,legacyType:Int):MusicChannel =
-                if(label==null && legacyType==102)MAIN_HIGH else entries.firstOrNull{it.label==label}?:MAIN
-        }
     }
     val alert=Route(2,100,"alert")
     val alternate=Route(2,101,"default")

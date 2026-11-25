@@ -59,7 +59,6 @@ class SessionController(
     @Volatile private var host:CastHost?=null
     @Volatile private var audioBridge:HostAudioBridge?=null
     @Volatile private var activeAir:AirSession?=null
-    @Volatile private var micQueryLogged=false
     /** Wi-Fi parameters from the last successful handshake: a retry reuses them instead of asking the
      *  accessory again, and a re-handshake can tell from them that nothing changed. */
     @Volatile private var lastBootstrap:WifiBootstrap?=null
@@ -150,6 +149,10 @@ class SessionController(
         val observedAudio=ConcurrentHashMap.newKeySet<String>()
         val nonzeroMusicSeen=AtomicBoolean(false)
         val audio=r.own(HostAudioBridge(log={BridgeStore.log(id,it)}));audioBridge=audio
+        val follower=if(modes3B)r.own(HostAudioFollower(audio::receive)) else null
+        val onDemandMic=AtomicBoolean(false)
+        val micListener=AtomicBoolean(false)
+        val micQueryLogged=AtomicReference<String?>()
         val audioDemand=r.own(AudioDemandGate())
         val mediaPlayback=MediaPlaybackToggle()
         val frames=AtomicLong()
@@ -237,6 +240,8 @@ class SessionController(
                 when(name){
                     "host-display"->BridgeStore.update(id){it.copy(hostDisplay=value)}
                     "touch-listener"->BridgeStore.update(id){it.copy(touch=value==1)}
+                    "microphone-listener"->{micListener.set(value==1);if(value==0)follower?.wake(0)}
+                    "host-wakeup-audio-state"->if(value==0 || micListener.get() && onDemandMic.get())follower?.wake(value)
                     "host-binder-died","host-disconnected","host-binding-died","host-destroy","host-null-binding","host-bind-error"->failure(java.io.IOException(name))
                 }
             }
@@ -256,9 +261,11 @@ class SessionController(
                     val matches=AudioCapabilities.playback(entries,pcmFormat)
                     BridgeStore.log(id,"${"Audio category="}${category}${" PCM "}${rate}${" Hz channels="}${channels}${" playback matches="}"+matches.size+"; stream purpose and RTP profile still require verification")
                 }
-                if(startAudio.get()?.invoke(category,data,pcmFormat)!=true)audio.receive(data,category,pcmFormat)
+                if(follower!=null)follower.pcm(data,category,pcmFormat)
+                else if(startAudio.get()?.invoke(category,data,pcmFormat)!=true)audio.receive(data,category,pcmFormat)
             }
             override fun audioState(category:Int,state:Int){if(!ended.get()){
+                follower?.state(category,state)
                 audio.state(category,state)
                 if(category==1)mediaPlayback.audioLaneActive(state==1)
                 // category3 is an audio lane only. Prompt completion must not stop recognition.
@@ -345,15 +352,15 @@ class SessionController(
             override fun musicSampleRate():Int?=audio.musicSampleRate()
             // Advertised capability alone cannot deliver microphone PCM to the host.
             override fun vehicleMicrophoneReady():Boolean{
-                if(phoneMic)return false
+                if(phoneMic||ended.get())return false
                 val hostMic=host?.capabilities()?.microphone==true
                 val protocolMic=protocol.capabilities.microphone
                 val carInput=activeAir?.microphoneInputAvailable()==true
                 val inputReady=audio.microphoneReady()
-                val ready=hostMic&&protocolMic&&carInput&&inputReady
-                if(!micQueryLogged){micQueryLogged=true
-                    BridgeStore.log(id,"CarWith mic query: host="+hostMic+" protocol="+protocolMic+
-                        " carInput="+carInput+" inputReady="+inputReady+" -> "+ready)}
+                val availableOnDemand=onDemandMic.get() && micListener.get()
+                val ready=hostMic&&protocolMic&&carInput&&(inputReady||availableOnDemand)
+                val query="CarWith mic query: host=$hostMic protocol=$protocolMic carInput=$carInput inputReady=$inputReady onDemand=$availableOnDemand -> $ready"
+                if(micQueryLogged.getAndSet(query)!=query)BridgeStore.log(id,query)
                 return ready
             }
             override fun fps(value:Int){
@@ -502,7 +509,7 @@ class SessionController(
                 " monoNs="+System.nanoTime()+" speechSetupAvailable="+(startSpeech.get()!=null))
             BridgeStore.recordCarPlayKey(CarPlayEvents.voice(action))
             val raw=action.toIntOrNull()?:return false
-            if(raw==2){
+            if(raw==2 && follower==null){
                 val newSetup=startSpeech.get()?.invoke()
                 BridgeStore.log(id,"Voice speech preparation newSetupRequested="+newSetup+
                     "; false may mean already prepared or request coalesced")
@@ -735,7 +742,7 @@ class SessionController(
             val air=runner.openSession(network,bootstrap,sourceBinding,VideoEncoder.supportedFps(),
                 {sourceContextCurrent.get()&&!ended.get()&&!failed.isCompleted&&
                     link.linkEpoch==sourceBinding.epoch&&link.generation==sourceBinding.generation},
-                controlPublication=networkReady.publication,musicChannel=encoding.musicChannel.takeIf{modes3B})
+                controlPublication=networkReady.publication,musicChannel=HostAudioFollower.musicRoute.takeIf{follower!=null})
             activeAir=air
             // Publication precedes this check: disconnect either captures this
             // AirSession, or prevents its preparation after an earlier null snapshot.
@@ -771,6 +778,25 @@ class SessionController(
                 check(handoff.airplayReady(targetRef).committed)
                 cutoverTimer.cancel(false)
                 receiverAudio.set(air.receiverAudio)
+                if(follower!=null){
+                    onDemandMic.set(!phoneMic && protocolCaps.microphone && caps.microphone && air.canStartDuplexSpeech())
+                    fun reportAudio(error:String?=null){
+                        val message="跟随 CarWith · 已建通道 ${audio.categories().sorted()}"+(error?.let{" · $it"}?:"")
+                        BridgeStore.update(id){it.copy(audioStatus=message)}
+                    }
+                    follower.start(sessionScope,open={category,format,current->
+                        air.createAudio(category,format,if(category==3 && onDemandMic.get()){pcm,source->
+                            follower.microphoneWanted() && audio.microphone(pcm,source)
+                        }else null,current)
+                    },attach={audio.attach(it);reportAudio()},retire={
+                        audio.detach(it);reportAudio();it.awaitTeardown()
+                    },onError={category,t->
+                        BridgeStore.log(id,"Host-follow audio category=$category failed: ${t.message}; other types retained")
+                        reportAudio("分类 $category：${t.message?:t.javaClass.simpleName}")
+                    })
+                    BridgeStore.log(id,"Host-follow audio armed; no prewarm; music=${HostAudioFollower.musicRoute.label} navigation=101/default speech=100/speechRecognition")
+                    reportAudio()
+                }
                 BridgeStore.update(id){it.copy(receiverAudioEntries=air.receiverAudio.size)}
                 display
             }){display->
@@ -969,7 +995,7 @@ class SessionController(
             // Existing prewarm/demand policy; this is not a recovered firmware scheduling rule.
             // 这一档要容纳音频 SETUP 的 RTSP 往返：控制连接允许等 60 s（S-0121），所以这里必须比它长，
             // 否则 phase 会先判失败、socket 的 60 s 永远用不上。代价是这个阶段真失败时也要等更久。
-            phase(Stage.SETUP,70000){
+            if(follower==null)phase(Stage.SETUP,70000){
                 val completions=ConcurrentHashMap<Int,CompletableDeferred<Unit>>()
                 fun requestAudio(category:Int,firstPcm:ByteArray,pcmFormat:PcmFormat,prime:Boolean=false):Boolean {
                     val ticket=if(prime)audioDemand.prime(category,pcmFormat)
@@ -1039,6 +1065,7 @@ class SessionController(
             throw t
         } finally {
             themeJob?.cancel()
+            follower?.close()
             ended.set(true);voiceToggle.close();startAudio.set(null);startSpeech.set(null);audioDemand.close();metrics.cancel(false);applyDynamicFps=null;applyBitrate=null;sendKey=null;carPlayAudioTestJob?.cancel();carPlayAudioTestJob=null;carWithAudioProbeJob?.cancel();carWithAudioProbeJob=null
             cleanup.close()
             withContext(NonCancellable){cleanup.awaitClosed()}
@@ -1095,6 +1122,7 @@ class SessionController(
                 BridgeStore.update(id){it.copy(carPlayAudioTestRunning=true,carPlayAudioTestStatus="正在建立独立 CarPlay 测试音")}
                 val bridge=audioBridge
                 val existing=bridge?.testFormat(1)
+                check(!modes3B || existing!=null){"跟随 CarWith 模式下，请先播放音乐，再测试当前音乐通道"}
                 val format=existing?:run{direct=air.createAudio(1,PcmFormat(48000,2),null);requireNotNull(direct).formats.getValue(1)}
                 val frames=(format.rate/50).coerceAtLeast(1);var sample=0L
                 BridgeStore.log(id,"CarPlay audio test begin route="+(if(existing!=null)"active-media"else "independent-media")+"${" PCM="}${format.rate}${"/"}${format.channels}${" left=440Hz right=660Hz"}")

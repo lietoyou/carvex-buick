@@ -6,6 +6,17 @@ import org.junit.Test
 import java.io.IOException
 
 class AudioStreamLifecycleTest {
+    @Test fun exclusiveModeGuardsEveryCallerIncludingDifferentPurposes()=runBlocking {
+        val gate=AudioStreamLifecycle(exclusiveTypes=true)
+        val music=gate.reserve(100,"media",1)
+        assertTrue(runCatching{gate.reserve(100,"speechRecognition",2)}.exceptionOrNull() is IllegalStateException)
+        gate.beginClose(music)
+        val next=async(start=CoroutineStart.UNDISPATCHED){gate.reserve(100,"speechRecognition",3)}
+        assertFalse(next.isCompleted)
+        assertEquals(4L,gate.reserve(101,"default",4).id)
+        gate.completeClose(music)
+        assertEquals(3L,next.await().id)
+    }
     @Test fun replacementWaitsForAcknowledgedTeardown()=runBlocking {
         val gate=AudioStreamLifecycle()
         val old=gate.reserve(101,"default",1)
