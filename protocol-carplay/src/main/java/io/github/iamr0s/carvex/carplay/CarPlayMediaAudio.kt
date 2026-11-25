@@ -14,12 +14,16 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
     private val pcmFormat:PcmFormat,private val category:Int,private val streamType:Int,private val key:ByteArray,private val retransmit:AudioRtpRetransmit?,private val ownership:suspend ()->Unit,
     private val stopped:()->Unit,private val log:(String)->Unit,private val redEnabled:Boolean=false,
     private val canSend:()->Boolean={true},
-    receiverHighAccuracyTimestamps:Boolean=false):NegotiatedAudioTransport {
+    receiverHighAccuracyTimestamps:Boolean=false,linkMtu:Int=0):NegotiatedAudioTransport {
     private val closed=AtomicBoolean(false)
     private val lock=Mutex()
     override val ready:Boolean get()=!closed.get()&&!socket.isClosed
     override val formats=mapOf(category to pcmFormat)
     private val framesPerPacket=pcmFormat.rate/200
+    private val limitMusicHistory=redEnabled&&category==1&&streamType==100
+    private val historyBudget=if(limitMusicHistory)
+        (linkMtu.takeIf{it>0}?:1280) - (if(peer is Inet6Address) 40 else 20) - 8
+        else Int.MAX_VALUE
     override val outputEncoding=AudioEncodingInfo(streamType,"PCM16",pcmFormat.rate,pcmFormat.channels,
         framesPerPacket,pcmFormat.rate*pcmFormat.channels*16)
     override val microphoneFormat:PcmFormat?=null
@@ -44,6 +48,7 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
             "; source pacing independent; high-accuracy network-clock anchors not implemented")
         log("Audio RED diagnostic category="+category+" codec=PCM16 negotiatedRED="+redEnabled+
             " sendRED="+redEnabled+"; packet format fixed by validated SETUP negotiation")
+        if(limitMusicHistory)log("Music RED linkMtu=${linkMtu.takeIf{it>0}?:"unknown (using 1280)"} udpBudget=$historyBudget")
     }
     override suspend fun send(category:Int,pcm:ByteArray,format:PcmFormat){
         require(category==this.category&&format==pcmFormat&&format.accepts(pcm.size))
@@ -75,7 +80,7 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
                     check(nonce<Long.MAX_VALUE){"Audio nonce exhausted; new stream needed"}
                     val data=MediaAudioPackets.networkPcm(pending.copyOfRange(offset,offset+packetBytes))
                     val wire=if(redEnabled)
-                        MediaAudioPackets.redPacket(data,history,historyTimestamp,key,sequence,timestamp,nonce++,streamType)
+                        MediaAudioPackets.redPacket(data,history,historyTimestamp,key,sequence,timestamp,nonce++,streamType,historyBudget)
                     else MediaAudioPackets.packet(data,key,sequence,timestamp,nonce++,streamType)
                     val packetSequence=sequence
                     socket.send(DatagramPacket(wire,wire.size,peer,port))
@@ -85,6 +90,7 @@ class CarPlayMediaAudio(private val socket:DatagramSocket,private val peer:InetA
                     sequence=(sequence+1) and 65535;packets++;lastSentNanos=System.nanoTime()
                     if(redEnabled){history=data;historyTimestamp=timestamp}
                     retransmit?.record(packetSequence,wire)
+                    if(limitMusicHistory&&packets==2L)log("Music RED second RTP bytes=${wire.size} historyIncluded=${wire[12].toInt() and 0x80 != 0} udpBudget=$historyBudget")
                     if(packets==1L)log("Audio first RTP category="+category+" type="+streamType+
                         " pt="+(wire[1].toInt() and 127)+" seq="+packetSequence+" timestamp="+(timestamp and 0xffffffffL)+
                         " frames="+framesPerPacket+" bytes="+wire.size+" aad=4-12 remotePort="+port)

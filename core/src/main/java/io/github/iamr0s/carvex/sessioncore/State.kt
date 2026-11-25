@@ -321,7 +321,9 @@ object BridgeStore {
                     ApplicationExitInfo.REASON_USER_REQUESTED->"user-requested"
                     else->"other"
                 }
-                "Recent app process exit: ${Instant.ofEpochMilli(exit.timestamp)} reason=$reason(${exit.reason}) status=${exit.status}"
+                val detail=exit.description?.lineSequence()?.firstOrNull()?.let(::redact)?.take(200)
+                "Recent app process exit: ${Instant.ofEpochMilli(exit.timestamp)} reason=$reason(${exit.reason}) status=${exit.status}"+
+                    (detail?.takeIf{it.isNotBlank()}?.let{" detail=$it"}?:"")
             }
         } catch(_:Exception){"Recent app process exits: unavailable\n"}
     }

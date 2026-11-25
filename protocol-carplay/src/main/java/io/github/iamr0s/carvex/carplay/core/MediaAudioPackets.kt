@@ -42,7 +42,7 @@ object MediaAudioPackets {
     }
     /** RED 封包：头是明文，历史块+当前块整体加密一次（ch08 §3.3）。 */
     fun redPacket(payload:ByteArray,history:ByteArray?,historyTimestamp:Long?,key:ByteArray,
-                  sequence:Int,timestamp:Long,nonce:Long,type:Int):ByteArray {
+                  sequence:Int,timestamp:Long,nonce:Long,type:Int,historyDatagramBudget:Int=Int.MAX_VALUE):ByteArray {
         require(type in setOf(100,101,102))
         require(key.size==32&&sequence in 0..65535&&nonce>=0&&payload.isNotEmpty()&&payload.size<=1400)
         val primaryType=wireType(type)
@@ -54,7 +54,9 @@ object MediaAudioPackets {
         val delta=historyTimestamp?.let{redHistoryDelta(timestamp,it)}
         // RED is still negotiated when history is unusable. Keep its primary-only
         // header/PT and encrypt just this access unit; never truncate a length or age.
-        if(history!=null&&history.size in 1..0x3ff&&delta!=null){
+        // Budget the entire UDP payload, including both RED blocks, headers, tag and nonce.
+        val bytesWithHistory=12+5+(history?.size?:0)+payload.size+16+8
+        if(history!=null&&history.size in 1..0x3ff&&delta!=null&&bytesWithHistory<=historyDatagramBudget){
             val word=((0x80 or primaryType) shl 24) or (delta shl 10) or history.size
             redHeader=byteArrayOf((word ushr 24).toByte(),(word ushr 16).toByte(),
                 (word ushr 8).toByte(),word.toByte(),primaryType.toByte())

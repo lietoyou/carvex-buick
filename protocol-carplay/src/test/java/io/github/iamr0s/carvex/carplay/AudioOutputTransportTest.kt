@@ -134,6 +134,29 @@ class AudioOutputTransportTest {
         }finally{audio.close()}
     }
 
+    @Test fun stereoMusicKeepsNegotiatedRedButOnlyAddsHistoryThatFitsTheLink():Unit=runBlocking {
+        val ipv6=InetAddress.getByName("::1")
+        val stereo=PcmFormat(48000,2)
+        val block=ByteArray(960*2){(it%127).toByte()}
+        // 1961-byte full RED datagram plus 48 bytes of IPv6/UDP headers.
+        for((mtu,withHistory) in listOf(0 to false,1500 to false,2008 to false,2009 to true)){
+            val socket=RecordingSocket()
+            val audio=CarPlayMediaAudio(socket,ipv6,6000,stereo,1,100,ByteArray(32),null,{},{},{},redEnabled=true,linkMtu=mtu)
+            try{
+                audio.send(1,block,stereo)
+                assertEquals(2,socket.packets.size)
+                val (first,second)=socket.packets
+                assertEquals(997,first.size)
+                assertEquals(104,second[1].toInt() and 127)
+                assertEquals(withHistory,second[12].toInt() and 0x80 != 0)
+                assertEquals(if(withHistory)1961 else 997,second.size)
+                assertEquals(240L,(timestamp(second)-timestamp(first)) and 0xffffffffL)
+                val clear=Crypto.open(ByteArray(32),Crypto.nonce(1L),second.copyOfRange(if(withHistory)17 else 13,second.size-8),second.copyOfRange(4,12))
+                assertArrayEquals(MediaAudioPackets.networkPcm(if(withHistory)block else block.copyOfRange(960,1920)),clear)
+            }finally{audio.close()}
+        }
+    }
+
     @Test fun sourcePauseRebasesPacingButMainAndAltRtpStayContinuousAndDiscardRedHistory():Unit=runBlocking {
         for(type in listOf(100,101)){
             val category=if(type==100)3 else 2

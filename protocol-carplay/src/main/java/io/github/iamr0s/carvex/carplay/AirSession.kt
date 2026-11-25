@@ -1186,7 +1186,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             val transport=if(candidate.codec==CarPlayAudioPlan.Codec.PCM16)
                 CarPlayMediaAudio(udp,address,port,format,category,route.type,key,retransmit,takeOwnership,releaseStream,log,redEnabled,
                     canSend={!stopping&&(category==2||audioOwnership.allowsMainSend())},
-                    receiverHighAccuracyTimestamps=receiverHighAccuracyTimestamps)
+                    receiverHighAccuracyTimestamps=receiverHighAccuracyTimestamps,linkMtu=path.properties.mtu)
             else CarPlayCompressedAudio.create(udp,address,port,category,route.type,candidate,key,retransmit,takeOwnership,releaseStream,log,
                 canSend={!stopping&&(category==2||audioOwnership.allowsMainSend())},redEnabled=redEnabled,
                 receiverHighAccuracyTimestamps=receiverHighAccuracyTimestamps)

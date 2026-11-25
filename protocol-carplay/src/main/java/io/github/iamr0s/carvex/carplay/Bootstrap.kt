@@ -1052,7 +1052,16 @@ object Bootstrap {
                     runCatching{matchesVehicle(caps,properties)}.getOrDefault(false)){
                     val monitoring=java.util.concurrent.atomic.AtomicBoolean(true)
                     val monitor=object:ConnectivityManager.NetworkCallback(){
-                        override fun onLost(network:Network){if(monitoring.get()&&!stopped.get()&&network==active)onFailure(java.io.IOException("Reused Wi-Fi lease lost"))}
+                        private fun selected(n:Network)=monitoring.get()&&!stopped.get()&&n==active
+                        override fun onLosing(network:Network,maxMsToLive:Int){
+                            if(selected(network))log("Reused Wi-Fi onLosing remainingMs=$maxMsToLive")
+                        }
+                        override fun onBlockedStatusChanged(network:Network,blocked:Boolean){
+                            if(selected(network))log("Reused Wi-Fi access blocked=$blocked")
+                        }
+                        override fun onLost(network:Network){
+                            if(selected(network))onFailure(java.io.IOException("Reused Wi-Fi lease lost (onLost)"))
+                        }
                     }
                     val request=NetworkRequest.Builder().addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
                         .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET).build()
