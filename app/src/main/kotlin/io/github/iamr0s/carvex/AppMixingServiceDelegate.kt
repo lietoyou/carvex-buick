@@ -32,6 +32,7 @@ internal val MixingBrand.localVideoSource: LocalVideoContentFactory?
 internal class AppMixingServiceDelegate(private val service: Service) : MixingServiceDelegate {
     override val brand = MixingBrand.forFlavor(BuildConfig.FLAVOR)
     private val localVideo = brand.localVideoSource
+    private val projectionPrefs = BoxProjectionPrefs(service)
 
     private val controller: CastSession = SessionController(service, localVideo, { context, events ->
         // A flavor always selects its own host, including when that host cannot be bound.
@@ -42,7 +43,8 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         backdrop=if(brand.id=="xiaomi") io.github.iamr0s.carvex.wallpaper.Wallpapers(service) else null,
         preferPhoneMic={brand.id=="xiaomi" && BoxProjectionPrefs(service).phoneMic},
         encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()},
-        modes3B=brand.id=="xiaomi")
+        modes3B=brand.id=="xiaomi", navigationCardEnabled={projectionPrefs.navigationCard},
+        routeSource=if(brand.id=="xiaomi") ({ receive, log -> AmapRouteSource(service,receive,log) }) else null)
 
     override val session = object : MixingServiceSession {
         override val active: Boolean get() = controller.active

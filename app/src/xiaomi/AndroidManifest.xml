@@ -1,3 +1,5 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
+    <uses-permission android:name="com.autonavi.minimap.permission.NAVIGATION_SERVICE" />
+    <queries><package android:name="com.autonavi.minimap" /></queries>
 </manifest>

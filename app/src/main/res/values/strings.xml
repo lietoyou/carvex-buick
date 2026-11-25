@@ -166,6 +166,7 @@
         <item name="android:windowAnimationStyle">@null</item>
     </style>
     <string name="experimental_auth">实验认证</string>
+    <string name="navigation_card">导航卡片</string>
     <string name="keep_vehicle_bluetooth">CarPlay 连接后保留蓝牙</string>
     <string name="keep_vehicle_bluetooth_detail">下次连接生效。开启后不请求车机断开蓝牙；电话免提是否可用取决于车机和手机。</string>
     <string name="experimental_auth_supporting">使用实验连接流程，保留本次挑战签名、配对签名与加密数据校验；不代表已通过正式证书链认证。</string>

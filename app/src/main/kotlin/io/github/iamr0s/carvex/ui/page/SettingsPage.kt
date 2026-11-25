@@ -84,6 +84,12 @@ fun SettingsPage(
         if(io.github.iamr0s.carvex.BuildConfig.FLAVOR=="xiaomi"){
             VideoSizeSettings()
             EncodingSettingsPanel()
+            val context=androidx.compose.ui.platform.LocalContext.current
+            val projection=remember(context){io.github.iamr0s.carvex.BoxProjectionPrefs(context)}
+            var navCard by remember(projection){mutableStateOf(projection.navigationCard)}
+            Panel {
+                SwitchRow(stringResource(R.string.navigation_card),navCard){navCard=it;projection.navigationCard=it}
+            }
             Panel {
                 ListItem(headlineContent = { Text(stringResource(R.string.paper_title)) },
                     trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },

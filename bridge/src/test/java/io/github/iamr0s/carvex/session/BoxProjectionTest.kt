@@ -63,14 +63,15 @@ class BoxProjectionTest {
         val states=mutableListOf<Int>();val types=mutableListOf<Int>()
         fun flush(target:List<Int>?)=h.flush(target,{f->states+=f.first{it.first==1}.second.single().toInt();true},
             {f->types+=f.first{it.first==3}.second.single().toInt();true})
-        h.hud(1,true,500,40,2,"road");assertFalse(h.active)
-        h.hud(1,false,500,40,2,"road");flush(null);assertTrue(states.isEmpty())
+        h.hud(1,true,40,2,"road");assertFalse(h.active)
+        h.hud(1,false,40,2,"road");flush(null);assertTrue(states.isEmpty())
         flush(ids);flush(ids)
         assertEquals(listOf(1,1),states);assertEquals(listOf(50,50),types)
-        h.hud(3,true,0,0,0,null);assertTrue(h.active)
+        h.hud(3,true,0,0,null);assertTrue(h.active)
         flush(null);flush(ids)
         assertEquals(4,types.size)
-        h.hud(3,false,0,0,0,null);h.hud(1,true,500,40,2,"late")
+        h.hud(3,false,0,0,null);h.hud(1,true,40,2,"late")
+        h.hud(2,false,40,2,"late update")
         flush(ids);flush(ids);assertFalse(h.active)
         assertEquals(listOf(1,1,1,1,0,0),states)
         assertEquals(0,HostGuidance.turnType(257))
@@ -78,9 +79,9 @@ class BoxProjectionTest {
     @Test fun retriesFailedManeuverAndPublishesChangedRoad(){
         val h=HostGuidance();val ids=listOf(1);var maneuvers=0
         fun flush()=h.flush(ids,{true},{++maneuvers>1})
-        h.hud(1,false,100,10,23,"A");flush();flush();flush()
+        h.hud(1,false,10,23,"A");flush();flush();flush()
         assertEquals(2,maneuvers)
-        h.hud(1,false,80,8,23,"B");flush()
+        h.hud(1,false,8,23,"B");flush()
         assertEquals(3,maneuvers)
     }
     @Test fun endsAnAcceptedRouteEvenWhenManeuverWasRejected(){
@@ -88,8 +89,44 @@ class BoxProjectionTest {
         val ids=listOf(7)
         val states=mutableListOf<Int>()
         fun flush()=guidance.flush(ids,{fields->states+=fields.first{it.first==1}.second.single().toInt();true},{false})
-        guidance.hud(1,false,200,12,4,"A");flush();flush()
-        guidance.hud(3,false,0,0,0,null);flush();flush()
+        guidance.hud(1,false,12,4,"A");flush();flush()
+        guidance.hud(3,false,0,0,null);flush();flush()
         assertEquals(listOf(1,0),states)
+    }
+    @Test fun independentFooterAndLiveSwitchDoNotResurrectOldRoute(){
+        val h=HostGuidance();val ids=listOf(2);var turns=0
+        val sent=mutableListOf<Map<Int,ByteArray>>()
+        fun flush()=h.flush(ids,{sent+=it.toMap();true},{turns++;true})
+        val subscriptions=mutableListOf<(RouteTotals)->Unit>();var closed=0
+        val source=GuidanceSource{sink->subscriptions+=sink;AutoCloseable{closed++}}
+        h.hud(1,false,40,2,"B");source.sync(h);assertTrue(flush())
+        assertFalse(sent.last().keys.any{it in 3..7});assertEquals(1,turns)
+        val progress=RouteTotals(12000,600,1700000600)
+        subscriptions.single()(progress);assertTrue(flush())
+        val footer=sent.last()
+        assertEquals(12000,java.nio.ByteBuffer.wrap(footer.getValue(7)).int)
+        assertEquals(40,java.nio.ByteBuffer.wrap(footer.getValue(10)).int)
+        assertEquals(600L,java.nio.ByteBuffer.wrap(footer.getValue(6)).long)
+        assertEquals(1700000600L,java.nio.ByteBuffer.wrap(footer.getValue(5)).long)
+        assertEquals(1,turns)
+        h.setEnabled(false);source.sync(h);assertFalse(flush());assertEquals(1,closed)
+        assertEquals(0,sent.last().getValue(1).single().toInt())
+        val count=sent.size;subscriptions.first()(progress);assertFalse(flush());assertEquals(count,sent.size)
+        h.hud(2,false,22,2,"C");h.setEnabled(true);source.sync(h);assertTrue(flush())
+        subscriptions.first()(progress);flush();assertFalse(sent.last().containsKey(7))
+        subscriptions.last()(progress);flush();assertTrue(sent.last().containsKey(7))
+        h.hud(3,false,0,0,null);h.hud(1,false,90,4,"D");source.sync(h)
+        assertFalse(flush());assertTrue(flush());assertFalse(sent.last().containsKey(7))
+        source.close();assertEquals(3,closed);source.sync(h);assertEquals(3,subscriptions.size)
+    }
+    @Test fun navigationModeEndsEvenIfTheDisplayNeedsAnotherClear(){
+        val h=HostGuidance();val ids=listOf(1)
+        h.hud(2,false,12,2,"A");assertTrue(h.flush(ids,{true},{true}))
+        h.setEnabled(false)
+        assertFalse(h.flush(ids,{false},{fail("unexpected maneuver");false}))
+        var clears=0
+        assertFalse(h.flush(ids,{clears++;true},{false}))
+        assertFalse(h.flush(ids,{clears++;true},{false}))
+        assertEquals(1,clears)
     }
 }

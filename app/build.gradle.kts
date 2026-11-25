@@ -271,6 +271,7 @@ dependencies {
     // 首页两段列表的去重/排序规则有单测（app/src/test），需要 JUnit。
     // 之前 app 模块没有 test 源集，CI 里的 :app:testDebugUnitTest 是空操作。
     testImplementation(libs.junit)
+    testImplementation("org.json:json:20240303")
     androidTestImplementation(libs.androidx.test.runner)
     androidTestImplementation(libs.androidx.test.junit)
 }

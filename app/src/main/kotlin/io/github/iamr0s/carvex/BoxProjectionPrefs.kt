@@ -7,6 +7,9 @@ import io.github.iamr0s.carvex.session.CanvasSize
 
 internal class BoxProjectionPrefs(private val context: Context) {
     private val prefs=context.getSharedPreferences("box_projection",Context.MODE_PRIVATE)
+    var navigationCard:Boolean
+        get()=prefs.getBoolean("navigationCard",true)
+        set(value){prefs.edit().putBoolean("navigationCard",value).apply()}
     var phoneMic:Boolean
         get()=prefs.getBoolean("phoneMic",false)
         set(value){prefs.edit().putBoolean("phoneMic",value).apply()}

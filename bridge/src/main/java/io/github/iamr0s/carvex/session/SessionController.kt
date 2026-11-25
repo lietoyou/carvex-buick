@@ -52,7 +52,9 @@ class SessionController(
     private val backdrop:BackdropSource?=null,
     private val preferPhoneMic:()->Boolean={false},
     private val encodingSettings:()->EncodingSettings={EncodingSettings()},
-    private val modes3B:Boolean=false) : CastSession {
+    private val modes3B:Boolean=false,
+    private val navigationCardEnabled:()->Boolean={true},
+    private val routeSource:((((RouteTotals)->Unit),(String)->Unit)->AutoCloseable)?=null) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -222,6 +224,7 @@ class SessionController(
             {it.bitmap!=null||it.data!=null})) else null
         var lastCoverKind:String?=null
         val guidance=if(castViewport!=null)HostGuidance() else null
+        val guidanceSource=routeSource?.let{open->r.own(GuidanceSource{receive->open(receive){BridgeStore.log(id,it)}})}
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
             if(!ended.get())latestMusic.get()?.let{musicAir.get()?.nowPlaying(it,replaceMedia=replaceMedia)}
         }}
@@ -348,7 +351,7 @@ class SessionController(
                         BridgeStore.update(id){it.copy(hostHud="${"kind="}${intent.getIntExtra("action",0)}${" turn="}${intent.getIntExtra("navi_turn",0)}${" remains="}${remain}${" total="}${intent.getIntExtra("total_distance",0)}${" road="}${road}")}
                         if(guidance!=null){
                             guidance.hud(intent.getIntExtra("action",1),intent.getBooleanExtra("boxoff_kick",false),
-                                intent.getIntExtra("total_distance",0),remain,intent.getIntExtra("navi_turn",0),road)
+                                remain,intent.getIntExtra("navi_turn",-1),road)
                             return
                         }
                         // Only fields whose CarWith names match the frozen firmware schema are
@@ -770,9 +773,11 @@ class SessionController(
             musicAir.set(air)
             air.requestViewAreas=requestedViewport!=null
             if(guidance!=null)air.navigationFeedback={
-                guidance.flush(NavigationGuidance.components.takeIf{NavigationGuidance.active},
+                guidance.setEnabled(navigationCardEnabled())
+                val active=guidance.flush(NavigationGuidance.components.takeIf{NavigationGuidance.active},
                     air::navigationRouteUpdate,air::navigationManeuverUpdate)
-                guidance.active
+                guidanceSource?.sync(guidance)
+                active
             }
             if(card!=null)card.replay() else deliverMusic()
             air.screenOwnership={phone->synchronized(touchLock){
