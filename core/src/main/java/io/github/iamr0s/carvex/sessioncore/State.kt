@@ -44,7 +44,9 @@ data class SessionState(val id:String="",val stage:Stage=Stage.IDLE,val detail:S
                         val hostUiRequest:String="尚未收到车机界面请求",val hostOptionalActions:Int=0,
                         val videoEncoding:VideoEncodingInfo?=null,val canvasFrames:CanvasFrames?=null,
                         val avcStream:AvcStreamInfo?=null,val audioEncoding:Map<Int,AudioEncodingInfo> = emptyMap(),
-                        val receiverInfo:ReceiverInfo?=null)
+                        val receiverInfo:ReceiverInfo?=null,val receiverNightMode:ReceiverNightMode?=null)
+enum class ReceiverNightModeSource(val wireName:String) { INFO("/info"), COMMAND("setNightMode") }
+data class ReceiverNightMode(val value:Int,val source:ReceiverNightModeSource,val at:Instant,val sequence:Long)
 data class Device(val name:String,val address:String)
 /** 学习模式下捕获到的一条 CarPlay 按键事件：只给界面做诊断记录，不参与运行时转发。 */
 data class CapturedKey(val id:String,val label:String)
@@ -119,6 +121,9 @@ object BridgeStore {
     private val logState=MutableStateFlow<List<String>>(emptyList())
     private val sessionStartup=mutableListOf<String>()
     private val audioEvidence=linkedMapOf<String,String>()
+    private const val NIGHT_HISTORY_LIMIT=128
+    private const val NIGHT_HISTORY_PREF="receiver_night_history"
+    private var nightEvidence=listOf<String>()
     val logs=logState.asStateFlow()
     private val optionState=MutableStateFlow(Options())
     val options=optionState.asStateFlow()
@@ -136,6 +141,9 @@ object BridgeStore {
         // 放在这里而不是每次读时算，是因为它要访问 ContentResolver，不该在 UI 每帧调用。
         Options.resolvedDeviceName=Options.localDeviceName(context)
         val p=context.getSharedPreferences("options",Context.MODE_PRIVATE)
+        val history=context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
+        val savedNight=history.getString("lines",null).orEmpty().lineSequence().filter{it.isNotBlank()}.toList()
+        nightEvidence=(savedNight+nightEvidence).takeLast(NIGHT_HISTORY_LIMIT)
         // Upgrade in place: obsolete diagnostics cannot keep speech muted or
         // override capability negotiation. Leave every unrelated setting intact.
         RetiredAudioSettingsMigration.removeFrom(p.edit()).apply()
@@ -227,8 +235,20 @@ object BridgeStore {
     @Synchronized fun idle(){mutable.value=SessionState()}
     fun redact(s:String):String = s.replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"**:**:**:**:**:**")
         .replace(Regex("(?i)(password|psk|seed|secret|ssid|pairingPin|setupCode)\\s*[:=]\\s*[^,\\s]+"),"$1=<redacted>").take(500)
-    @Synchronized fun log(id:String,message:String){
-        val line=Instant.now().toString()+" ["+id+"] "+redact(message)
+    @Synchronized fun recordReceiverNightMode(id:String,source:ReceiverNightModeSource,value:Int):Boolean {
+        val session=mutable.value
+        if(id.isEmpty()||session.id!=id)return false
+        val sample=ReceiverNightMode(value,source,Instant.now(),(session.receiverNightMode?.sequence?:0L)+1)
+        val line=appendLog(id,"Receiver nightMode source=${source.wireName} value=$value sample=${sample.sequence}",sample.at)
+        nightEvidence=(nightEvidence+line).takeLast(NIGHT_HISTORY_LIMIT)
+        if(::context.isInitialized)context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
+            .edit().putString("lines",nightEvidence.joinToString("\n")).apply()
+        mutable.value=session.copy(receiverNightMode=sample)
+        return true
+    }
+    @Synchronized fun log(id:String,message:String){appendLog(id,message,Instant.now())}
+    private fun appendLog(id:String,message:String,at:Instant):String {
+        val line="$at [$id] "+redact(message)
         if(id==mutable.value.id){
             if(sessionStartup.size<220)sessionStartup.add(line)
             val relevant=message.startsWith("Audio category=")||message.startsWith("CarPlay audio SETUP")||
@@ -248,9 +268,13 @@ object BridgeStore {
         // UI 预览仍可限制 400 行；原始日志保留 2000 行，其中包括前 24 行启动记录。
         logState.value=DiagnosticLogText.retain(logState.value+line)
         writer.trySend(LogWrite(logGeneration,line))
+        return line
     }
     @Synchronized fun clearLogs(){
         logGeneration++;logState.value=emptyList();sessionStartup.clear();audioEvidence.clear()
+        nightEvidence=emptyList()
+        if(::context.isInitialized)context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
+            .edit().remove("lines").apply()
         val clear=LogWrite(logGeneration,null)
         if(writer.trySend(clear).isFailure){
             // Clear remains ordered before new writes even when the disk queue is full.
@@ -296,7 +320,7 @@ object BridgeStore {
     private data class LogSnapshot(val generation:Long,val session:SessionState,
         val evidence:List<String>,val recent:List<String>)
     private fun logSnapshot()=synchronized(this){
-        LogSnapshot(logGeneration,mutable.value,(sessionStartup+audioEvidence.values).distinct(),logState.value)
+        LogSnapshot(logGeneration,mutable.value,(sessionStartup+audioEvidence.values+nightEvidence).distinct(),logState.value)
     }
 
     /** Read on an IO dispatcher. Copy only memory under the live-state monitor. */

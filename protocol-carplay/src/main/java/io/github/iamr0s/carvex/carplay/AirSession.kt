@@ -23,7 +23,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     /** Car receiver-side requests that need a local reaction (界面切换/日夜/焦点). Defaults keep the
      *  session usable when a caller does not implement them. */
     private val uiRequest:(String)->Boolean={false},
-    private val nightMode:(Int)->Unit={},
+    private val nightMode:(ReceiverNightModeSource,Int)->Unit={_,_->},
     private val focusOffer:()->Unit={},
     /** Car voice request: the raw action text, interpreted by the caller because its value set is not
      *  documented. Reports whether anything acted on it, which decides 200 vs 501. */
@@ -540,6 +540,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             logSetupEncryptionRoute("initial",t.status);throw t
         }
         val info=try{setupSession.info()}finally{c.timeoutMs=10_000}
+        ReceiverNightModeValue.read(info["nightMode"])?.let { nightMode(ReceiverNightModeSource.INFO,it) }
+            ?:log("INFO receiver nightMode "+if(info.containsKey("nightMode"))"invalid" else "not reported")
         // 版本一律读值、不假设：规格里的 210.81 只是本车所带 SDK 的版本，别的车机会是别的值。
         val infoProtocol=info["protocolVersion"]?.toString()
         val infoSource=info["sourceVersion"]?.toString()
@@ -940,11 +942,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 (if(uiRequest(url))200 else 400) to byteArrayOf()
             }
             "setNightMode"->{
-                val nested=p["params"] as? Map<*,*>
-                val mode=(p["nightMode"] as? Number)?.toInt()?:(nested?.get("nightMode") as? Number)?.toInt()
-                    ?:return 400 to byteArrayOf()
-                log("${"RTSP setNightMode mode="}${mode}")
-                nightMode(mode)
+                val mode=ReceiverNightModeValue.command(p)?:return 400 to byteArrayOf()
+                nightMode(ReceiverNightModeSource.COMMAND,mode)
                 200 to byteArrayOf()
             }
             "deviceOfferFocus"->{

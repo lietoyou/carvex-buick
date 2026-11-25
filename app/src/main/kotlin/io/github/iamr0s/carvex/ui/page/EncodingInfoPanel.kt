@@ -18,6 +18,8 @@ import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.session.AvcOptions
 import io.github.iamr0s.carvex.sessioncore.*
 import io.github.iamr0s.carvex.ui.component.Panel
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
 
 internal fun Stage.encodingPlaceholder():Int? = when {
     connected -> null
@@ -40,6 +42,7 @@ internal fun EncodingInfoPanel() {
                     Heading(stringResource(R.string.enc_audio))
                     AudioDetails(state.audioEncoding)
                     ReceiverDetails(state.receiverInfo, state.id)
+                    ReceiverNightModeLine(state.receiverNightMode)
                 } else {
                     Detail(stringResource(placeholder))
                 }
@@ -96,6 +99,24 @@ private fun AudioDetails(lanes:Map<Int,AudioEncodingInfo>) {
 }
 
 private fun hex(number:Long)="0x"+number.toULong().toString(16)
+
+@Composable
+private fun ReceiverNightModeLine(sample:ReceiverNightMode?) {
+    if (sample==null) {
+        Detail(stringResource(R.string.enc_receiver_night_waiting))
+        return
+    }
+    val mode=when (sample.value) {
+        0 -> stringResource(R.string.enc_receiver_day)
+        1 -> stringResource(R.string.enc_receiver_night)
+        else -> stringResource(R.string.enc_receiver_unknown_mode,sample.value)
+    }
+    val zone=ZoneId.systemDefault()
+    val time=remember(sample.at,zone) {
+        DateTimeFormatter.ofPattern("HH:mm:ss.SSS").withZone(zone).format(sample.at)
+    }
+    Detail(stringResource(R.string.enc_receiver_night_report,mode,sample.source.wireName,time,sample.sequence))
+}
 
 @Composable
 private fun ReceiverDetails(info:ReceiverInfo?, sessionId:String) {

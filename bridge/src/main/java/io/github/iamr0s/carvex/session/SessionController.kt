@@ -594,9 +594,9 @@ class SessionController(
                 BridgeStore.update(id){it.copy(hostUiRequest=url)}
                 return onCarPlayEvent(CarPlayEvents.ui(url))
             }
-            override fun nightMode(mode:Int){
-                if(ended.get())return
-                BridgeStore.update(id){it.copy(hostNightMode=mode)}
+            override fun nightMode(source:ReceiverNightModeSource,mode:Int){
+                if(ended.get()||!BridgeStore.recordReceiverNightMode(id,source,mode))return
+                if(source!=ReceiverNightModeSource.COMMAND)return
                 scope.launch{
                     val reply=h.invoke("carlife_change_theme"){it.putExtra("mode",mode)}
                     BridgeStore.log(id,"Car night mode="+mode+" forwarded as carlife_change_theme reply="+(reply!=null))

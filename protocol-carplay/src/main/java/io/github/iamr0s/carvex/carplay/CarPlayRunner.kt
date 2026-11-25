@@ -7,6 +7,7 @@ import io.github.iamr0s.carvex.carplay.core.IapLink
 import io.github.iamr0s.carvex.sessioncore.Options
 import io.github.iamr0s.carvex.carplay.core.PairIdentity
 import io.github.iamr0s.carvex.sessioncore.Resources
+import io.github.iamr0s.carvex.sessioncore.ReceiverNightModeSource
 import io.github.iamr0s.carvex.carplay.core.RuntimeIapState
 import io.github.iamr0s.carvex.carplay.core.SecurityBinding
 import io.github.iamr0s.carvex.carplay.core.TouchSample
@@ -28,7 +29,7 @@ interface CarPlayHost {
     fun failure(cause: Throwable)
     fun runtimeChanged(state: RuntimeIapState)
     fun ui(url: String): Boolean
-    fun nightMode(mode: Int)
+    fun nightMode(source: ReceiverNightModeSource, mode: Int)
     fun focusOffer()
     fun voice(action: String): Boolean
     fun warn(message: String)

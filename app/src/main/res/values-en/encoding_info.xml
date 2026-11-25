@@ -23,6 +23,11 @@
     <string name="enc_pcm_rate">raw %1$.1f kbps</string>
     <string name="enc_codec_rate">target %1$.1f kbps</string>
     <string name="enc_receiver">Receiver capabilities (/info)</string>
+    <string name="enc_receiver_night_waiting">Vehicle day/night mode: not reported</string>
+    <string name="enc_receiver_day">Day</string>
+    <string name="enc_receiver_night">Night</string>
+    <string name="enc_receiver_unknown_mode">Unknown (%1$d)</string>
+    <string name="enc_receiver_night_report">Vehicle day/night mode: %1$s · %2$s · %3$s · #%4$d</string>
     <string name="enc_versions">protocolVersion %1$s · sourceVersion %2$s · features %3$s</string>
     <string name="enc_display">Display #%1$d%2$s: %3$s × %4$s px · maxFPS %5$s</string>
     <string name="enc_selected">\u0020(selected)</string>

@@ -8,6 +8,32 @@ import java.time.Instant
 class DiagnosticLogTextTest {
     private fun line(index: Int) = "${Instant.EPOCH.plusMillis(index.toLong())} [session] line=$index"
 
+    @Test fun receiverReportsKeepRepeatsAndSurviveLogTrafficButNotClear() {
+        BridgeStore.clearLogs()
+        val id=BridgeStore.begin(1)
+        try {
+            repeat(30){BridgeStore.log(id,"initial traffic $it")}
+            assertTrue(BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.INFO,0))
+            repeat(2){assertTrue(BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,1))}
+            BridgeStore.update(id){it.copy(hostNightMode=0)}
+            val last=requireNotNull(BridgeStore.state.value.receiverNightMode)
+            assertEquals(3L,last.sequence);assertEquals(1,last.value)
+            assertEquals(ReceiverNightModeSource.COMMAND,last.source)
+            val next=BridgeStore.begin(2)
+            assertNull(BridgeStore.state.value.receiverNightMode)
+            assertFalse(BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,0))
+            repeat(2050){BridgeStore.log(next,"new traffic $it")}
+            val samples=BridgeStore.export().lineSequence().filter{"Receiver nightMode source=" in it}.toList()
+            assertEquals(3,samples.size)
+            assertTrue(samples.any{it.endsWith("source=/info value=0 sample=1")})
+            assertTrue(samples.any{it=="${last.at} [$id] Receiver nightMode source=setNightMode value=1 sample=3"})
+            assertTrue(BridgeStore.recordReceiverNightMode(next,ReceiverNightModeSource.COMMAND,0))
+            assertEquals(1L,BridgeStore.state.value.receiverNightMode?.sequence)
+            BridgeStore.clearLogs()
+            assertFalse("Receiver nightMode source=" in BridgeStore.export())
+        } finally { BridgeStore.clearLogs(); BridgeStore.idle() }
+    }
+
     @Test fun retentionKeepsStartupAndNewestTwoThousandRatherThanUiFourHundred() {
         val all = (0 until 2500).map(::line)
         val retained = DiagnosticLogText.retain(all)

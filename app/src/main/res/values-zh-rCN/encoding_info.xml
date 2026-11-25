@@ -23,6 +23,11 @@
     <string name="enc_pcm_rate">原始码率 %1$.1f kbps</string>
     <string name="enc_codec_rate">目标码率 %1$.1f kbps</string>
     <string name="enc_receiver">车机声明（/info）</string>
+    <string name="enc_receiver_night_waiting">车机昼夜模式：未上报</string>
+    <string name="enc_receiver_day">日间</string>
+    <string name="enc_receiver_night">夜间</string>
+    <string name="enc_receiver_unknown_mode">未知值（%1$d）</string>
+    <string name="enc_receiver_night_report">车机昼夜模式：%1$s · %2$s · %3$s · 第 %4$d 次</string>
     <string name="enc_versions">协议版本 %1$s · 源版本 %2$s · 功能位 %3$s</string>
     <string name="enc_display">显示屏 #%1$d%2$s：%3$s × %4$s px · maxFPS %5$s</string>
     <string name="enc_selected">（已选）</string>
