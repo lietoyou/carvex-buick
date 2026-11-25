@@ -2,6 +2,8 @@ package io.github.iamr0s.carvex.ui.page
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material3.*
@@ -10,16 +12,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import io.github.iamr0s.carvex.EncodingPrefs
 import io.github.iamr0s.carvex.R
-import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.Codec
 import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.MusicChannel
 import io.github.iamr0s.carvex.session.AvcOptions
 import io.github.iamr0s.carvex.session.EncodingSettings
 import io.github.iamr0s.carvex.ui.component.Panel
 import io.github.iamr0s.carvex.ui.component.SectionLabel
-import java.text.NumberFormat
 
 @Composable
 internal fun EncodingSettingsPanel() {
@@ -47,28 +48,18 @@ internal fun EncodingSettingsPanel() {
         HorizontalDivider()
         Column(Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)) {
             Text(stringResource(R.string.encoding_music_channel))
-            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
-                MusicChannel.entries.forEachIndexed { index, channel ->
-                    SegmentedButton(selected=settings.musicChannel==channel,
-                        onClick={ save(settings.copy(musicChannel=channel)) },
-                        shape=SegmentedButtonDefaults.itemShape(index, MusicChannel.entries.size)) {
-                        Text(channel.label)
+            Column(Modifier.selectableGroup()) {
+                for (channel in MusicChannel.entries) {
+                    val selected=settings.musicChannel==channel
+                    Row(Modifier.fillMaxWidth().heightIn(min=48.dp).selectable(
+                        selected=selected, role=Role.RadioButton,
+                        onClick={ save(settings.copy(musicChannel=channel)) }),
+                        verticalAlignment=Alignment.CenterVertically) {
+                        RadioButton(selected=selected,onClick=null)
+                        Text(channel.label,Modifier.padding(start=12.dp))
                     }
                 }
             }
-        }
-        EncodingChoice(stringResource(R.string.encoding_audio), settings.playbackCodec,
-            listOf(Codec.AAC_ELD, Codec.AAC_LC, Codec.OPUS, Codec.PCM16), {
-                when (it) {
-                    Codec.AAC_ELD -> "AAC-ELD"
-                    Codec.AAC_LC -> "AAC-LC"
-                    Codec.OPUS -> "Opus"
-                    Codec.PCM16 -> "PCM16"
-                }
-            }) { save(settings.copy(playbackCodec = it)) }
-        EncodingChoice(stringResource(R.string.encoding_audio_sample_rate), settings.playbackSampleRate,
-            EncodingSettings.playbackSampleRates, { "${NumberFormat.getNumberInstance().format(it / 1000.0)} kHz" }) {
-            save(settings.copy(playbackSampleRate = it))
         }
         Text(stringResource(R.string.encoding_note), Modifier.padding(start=16.dp,end=16.dp,bottom=12.dp),
             style=MaterialTheme.typography.bodySmall, color=MaterialTheme.colorScheme.onSurfaceVariant)

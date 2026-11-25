@@ -7,8 +7,6 @@
     <string name="encoding_bitrate">H.264 目标码率</string>
     <string name="encoding_fps">H.264 帧率上限</string>
     <string name="encoding_keyframe">H.264 关键帧间隔</string>
-    <string name="encoding_audio">首选音频格式</string>
     <string name="encoding_music_channel">CarPlay 音乐渠道</string>
-    <string name="encoding_audio_sample_rate">CarPlay 输出采样率</string>
     <string name="encoding_note">下次连接生效。音乐固定使用所选渠道，编码格式和采样率按该渠道支持的能力协商。</string>
 </resources>

@@ -11,17 +11,19 @@ object CarPlayAudioPlan {
     data class Selection(val route:Route,val format:Format)
     val media=Route(1,102,"media")
     val mediaLowLatency=Route(1,100,"media")
+    val mediaCompatibility=Route(1,100,"compatibility")
     enum class MusicChannel(val route:Route) {
-        MAIN(mediaLowLatency), MAIN_HIGH(media);
+        MAIN(mediaLowLatency), MAIN_HIGH(media), COMPATIBILITY(mediaCompatibility);
         val label:String get()="${route.type}/${route.purpose}"
         companion object {
-            fun fromStoredType(type:Int)=entries.firstOrNull{it.route.type==type}?:MAIN
+            fun fromPreference(label:String?,legacyType:Int):MusicChannel =
+                if(label==null && legacyType==102)MAIN_HIGH else entries.firstOrNull{it.label==label}?:MAIN
         }
     }
     val alert=Route(2,100,"alert")
     val alternate=Route(2,101,"default")
     val assistant=Route(3,100,"speechRecognition")
-    val routes=listOf(media,mediaLowLatency,alert,alternate,assistant)
+    val routes=listOf(media,mediaLowLatency,mediaCompatibility,alert,alternate,assistant)
     private fun f(bit:Long,codec:Codec,rate:Int,channels:Int,frames:Int)=Format(bit,codec,rate,channels,frames)
     val formats:List<Format> = buildList {
         val pcm=listOf(0x4L to 8000,0x10L to 16000,0x40L to 24000,0x100L to 32000,0x400L to 44100,0x4000L to 48000)
