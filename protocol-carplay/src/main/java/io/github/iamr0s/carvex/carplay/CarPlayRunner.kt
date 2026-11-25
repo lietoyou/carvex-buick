@@ -117,6 +117,7 @@ class CarPlayRunner(
         controlPublication: CarPlayControlPublication? = null,
         playbackCodec: CarPlayAudioPlan.Codec? = null,
         playbackSampleRate: Int? = null,
+        musicChannel: CarPlayAudioPlan.MusicChannel? = null,
     ): AirSession = AirSession(
         context, path, bootstrap, options, resources,
         host::log,
@@ -135,6 +136,7 @@ class CarPlayRunner(
         controlPublication = controlPublication,
         playbackCodec = playbackCodec,
         playbackSampleRate = playbackSampleRate,
+        musicChannel = musicChannel,
         modes3B = modes3B,
     )
 }

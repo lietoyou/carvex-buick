@@ -42,7 +42,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val pairedCapabilityGate:Boolean?=null,
     controlPublication:CarPlayControlPublication?=null,
     private val playbackCodec:CarPlayAudioPlan.Codec?=null,
-    private val playbackSampleRate:Int?=null,private val modes3B:Boolean=false) {
+    private val playbackSampleRate:Int?=null,private val modes3B:Boolean=false,
+    private val musicChannel:CarPlayAudioPlan.MusicChannel?=null) {
     private val network=path.network
     @Volatile private var address=Bootstrap.address(path.properties,bootstrap.address)
     /** Current endpoint candidates also constrain timing/invitation peers. The
@@ -957,9 +958,15 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     }
     suspend fun createMediaAudio(format:PcmFormat):NegotiatedAudioTransport=createAudio(1,format)
     fun bootstrapAudioPlan():List<CarPlayAudioPlan.Selection> =
-        CarPlayAudioPlan.bootstrapPlayback(receiverAudio,PcmFormat(48000,2),playbackCodec,playbackSampleRate){format->
+        CarPlayAudioPlan.bootstrapPlayback(receiverAudio,PcmFormat(48000,2),playbackCodec,playbackSampleRate,musicChannel){format->
             runCatching{AudioCodecSupport.encoders(format).isNotEmpty()}.getOrDefault(false)
+        }.also{plan->
+            if(musicChannel!=null && plan.none{it.route.category==1}){
+                val reason=musicChannel.unavailableMessage()
+                log(reason);warn(reason)
+            }
         }
+    private fun CarPlayAudioPlan.MusicChannel.unavailableMessage()="音乐渠道 $label 无双方支持的输出格式；请在编码设置中切换音乐渠道后重连。"
     /** Who owns main audio right now, for status and logs. */
     fun mainAudioOwner()=audioOwnership.state()
     /** 会话是否具备车机麦克风能力（/info 里 type100 的输入掩码），与“流是否已建立”无关。
@@ -994,16 +1001,19 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             requireDuplex=wantsInput,supportsCapture={format->
                 format.codec==CarPlayAudioPlan.Codec.PCM16||runCatching{AudioCodecSupport.decoders(format).isNotEmpty()}.getOrDefault(false)
             },excludedRoutes=if(category==2)rejectedPromptRoutes else emptySet(),
-            preferredCodec=playbackCodec,preferredRate=playbackSampleRate){format->
+            preferredCodec=playbackCodec,preferredRate=playbackSampleRate,musicChannel=musicChannel){format->
             val encoders=runCatching{AudioCodecSupport.encoders(format)}.getOrDefault(emptyList())
             log("Audio category="+category+" local "+format.codec+"/"+format.rate+"/"+format.channels+" encoders="+encoders.joinToString())
             encoders.isNotEmpty()
-        }?:throw UnsupportedOperationException("No implemented local/receiver audio intersection for category="+category)
+        }?:throw UnsupportedOperationException(if(category==1 && musicChannel!=null)musicChannel.unavailableMessage()
+            else "No implemented local/receiver audio intersection for category="+category)
         val route=selected.route
         val candidate=selected.format
         log("Audio category="+category+" selected type="+route.type+"/"+route.purpose+" codec="+candidate.codec+"/"+candidate.rate+"/"+candidate.channels+
             " preferredRate="+(playbackSampleRate?.toString()?:"auto"))
-        if(category==1){
+        if(category==1 && musicChannel!=null){
+            log("Audio category=1 requested=${musicChannel.label} selected=${route.type}/${route.purpose}")
+        }else if(category==1){
             // 抓包诊断：媒体优先 102/media；102 无格式或本机无编码器时回退 100/media。
             // 有的车机按 type 而不是 audioType 分类，回退到 100 时会把音乐显示成语音。
             val advertised102=CarPlayAudioPlan.playbackCandidates(receiverAudio,CarPlayAudioPlan.media,source)

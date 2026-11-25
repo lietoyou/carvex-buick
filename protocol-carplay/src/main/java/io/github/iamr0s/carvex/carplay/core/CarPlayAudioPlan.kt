@@ -11,6 +11,13 @@ object CarPlayAudioPlan {
     data class Selection(val route:Route,val format:Format)
     val media=Route(1,102,"media")
     val mediaLowLatency=Route(1,100,"media")
+    enum class MusicChannel(val route:Route) {
+        MAIN(mediaLowLatency), MAIN_HIGH(media);
+        val label:String get()="${route.type}/${route.purpose}"
+        companion object {
+            fun fromStoredType(type:Int)=entries.firstOrNull{it.route.type==type}?:MAIN
+        }
+    }
     val alert=Route(2,100,"alert")
     val alternate=Route(2,101,"default")
     val assistant=Route(3,100,"speechRecognition")
@@ -110,10 +117,10 @@ object CarPlayAudioPlan {
      * merely having an output encoder is insufficient for duplex SETUP. */
     fun selectPlayback(entries:List<AudioCapabilities.Entry>,category:Int,source:PcmFormat,
         requireDuplex:Boolean=false,supportsCapture:(Format)->Boolean={true},
-        excludedRoutes:Set<Route> = emptySet(),preferredCodec:Codec?=null,preferredRate:Int?=null,
+        excludedRoutes:Set<Route> = emptySet(),preferredCodec:Codec?=null,preferredRate:Int?=null,musicChannel:MusicChannel?=null,
         supportsEncoded:(Format)->Boolean):Selection? {
         val choices=when(category){
-            1->listOf(media,mediaLowLatency)
+            1->if(musicChannel==null)listOf(media,mediaLowLatency) else listOf(musicChannel.route)
             2->listOf(alert,alternate)
             3->listOf(assistant)
             else->throw IllegalArgumentException()
@@ -141,11 +148,11 @@ object CarPlayAudioPlan {
         route.type==100&&format in playbackFormats(entries,route)&&format in advertised(entries,route,capture=true)
     /** Existing local prewarm policy (3,2,1), retained for this field/format repair.
      * It is not a firmware guarantee of stream ordering or same-type concurrency. */
-    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,preferredCodec:Codec?=null,preferredRate:Int?=null,
+    fun bootstrapPlayback(entries:List<AudioCapabilities.Entry>,source:PcmFormat,preferredCodec:Codec?=null,preferredRate:Int?=null,musicChannel:MusicChannel?=null,
         supportsEncoded:(Format)->Boolean):List<Selection> =
         listOf(3,2,1).mapNotNull{category->
             selectPlayback(entries,category,source,requireDuplex=category==3,preferredCodec=preferredCodec,
-                preferredRate=preferredRate,supportsEncoded=supportsEncoded)
+                preferredRate=preferredRate,musicChannel=musicChannel,supportsEncoded=supportsEncoded)
         }.distinctBy{it.route.type to it.route.purpose}
     /** 麦克风（车机采集方向）的候选序。
      *

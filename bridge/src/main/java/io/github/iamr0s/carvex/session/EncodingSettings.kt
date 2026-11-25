@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.Codec
+import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.MusicChannel
 
 /** Playback preferences sampled once per session. Null means keep the negotiated default. */
 data class EncodingSettings(
@@ -10,6 +11,7 @@ data class EncodingSettings(
     val playbackCodec: Codec? = null,
     val avc: AvcOptions = AvcOptions.automatic,
     val playbackSampleRate: Int? = null,
+    val musicChannel: MusicChannel = MusicChannel.MAIN,
 ) {
     companion object {
         val bitrates = listOf(2, 4, 8, 12, 16, 24)

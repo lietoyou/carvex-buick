@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import io.github.iamr0s.carvex.EncodingPrefs
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.Codec
+import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan.MusicChannel
 import io.github.iamr0s.carvex.session.AvcOptions
 import io.github.iamr0s.carvex.session.EncodingSettings
 import io.github.iamr0s.carvex.ui.component.Panel
@@ -44,6 +45,18 @@ internal fun EncodingSettingsPanel() {
             save(settings.copy(keyframeSeconds = it))
         }
         HorizontalDivider()
+        Column(Modifier.fillMaxWidth().padding(horizontal=16.dp, vertical=8.dp)) {
+            Text(stringResource(R.string.encoding_music_channel))
+            SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
+                MusicChannel.entries.forEachIndexed { index, channel ->
+                    SegmentedButton(selected=settings.musicChannel==channel,
+                        onClick={ save(settings.copy(musicChannel=channel)) },
+                        shape=SegmentedButtonDefaults.itemShape(index, MusicChannel.entries.size)) {
+                        Text(channel.label)
+                    }
+                }
+            }
+        }
         EncodingChoice(stringResource(R.string.encoding_audio), settings.playbackCodec,
             listOf(Codec.AAC_ELD, Codec.AAC_LC, Codec.OPUS, Codec.PCM16), {
                 when (it) {
