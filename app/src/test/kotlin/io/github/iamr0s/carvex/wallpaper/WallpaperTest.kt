@@ -1,6 +1,9 @@
 package io.github.iamr0s.carvex.wallpaper
 
 import io.github.iamr0s.carvex.session.*
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.runBlocking
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
@@ -8,6 +11,29 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class WallpaperTest {
+    @Test fun followVehicleUsesTheManualSlotUntilKnownAndHonorsBothDaySlotAssignments() {
+        for (day in 0..1) {
+            val book=Wallpapers.from(mapOf("paperRotation" to "VEHICLE","paperManual" to 1,"paperDay" to day))
+            assertEquals(1,book.slot(0,null))
+            assertEquals(day,book.slot(0,false))
+            assertEquals(1-day,book.slot(0,true))
+            assertEquals(1,book.manual)
+        }
+        for (rotation in listOf(Rotation.MANUAL,Rotation.TIMER,Rotation.SOLAR)) {
+            val book=WallpaperBook(rotation=rotation)
+            assertEquals(book.slot(1234,null),book.slot(1234,true))
+            assertEquals(book.slot(1234,null),book.slot(1234,false))
+        }
+    }
+
+    @Test fun liveWallpapersReactWithoutAnotherClockTickOrDuplicateRenders() = runBlocking {
+        val day=Sheet(mode=Placement.SOLID,rgb=0xffffff)
+        val night=day.copy(rgb=0)
+        val book=WallpaperBook(sheets=listOf(day,night),rotation=Rotation.VEHICLE,manual=1)
+        val frames=liveSheets(flowOf(0L to book),flowOf(null,false,false,true,true,false)).toList()
+        assertEquals(listOf(night,day,night,day).map { true to it },frames)
+    }
+
     @Test fun legacyDocumentBecomesSlotOneAndSlotsStayIndependent() {
         val old=Wallpapers.from(mapOf("wallpaper" to "content://example/old"))
         assertEquals("content://example/old",old.sheets[0].uri)

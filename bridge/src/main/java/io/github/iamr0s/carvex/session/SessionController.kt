@@ -16,6 +16,7 @@ import io.github.iamr0s.carvex.pcm.*
 import io.github.iamr0s.carvex.protocol.api.ProtocolStack
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.sync.Mutex
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -536,10 +537,23 @@ class SessionController(
             }
         })
         var handingOffSurface=false
+        val vehicleThemeSink=h.vehicleThemeSink
+        var themeJob:Job?=null
         suspend fun attachHostMedia(){
             h.bind()
             h.selectCarLifePlusAudio()
             BridgeStore.log(id,"Host media callbacks registered; PCM route selected")
+            if(vehicleThemeSink!=null)themeJob=sessionScope.launch {
+                // Starting after binding replays the latest known state, even if /info arrived before RECORD.
+                BridgeStore.vehicleNightFor(id).filterNotNull().collect { night ->
+                    if(ended.get()||failed.isCompleted||disconnecting)return@collect
+                    try{
+                        vehicleThemeSink(night)
+                        BridgeStore.log(id,"Host vehicle theme request night=$night binder returned; UI not acknowledged")
+                    }catch(t:CancellationException){throw t}
+                    catch(t:Exception){BridgeStore.log(id,"Host vehicle theme request night=$night failed: "+t.javaClass.simpleName)}
+                }
+            }
         }
         try{
             if(hostOnlyVideo){
@@ -596,8 +610,8 @@ class SessionController(
             }
             override fun nightMode(source:ReceiverNightModeSource,mode:Int){
                 if(ended.get()||!BridgeStore.recordReceiverNightMode(id,source,mode))return
-                if(source!=ReceiverNightModeSource.COMMAND)return
-                scope.launch{
+                if(vehicleThemeSink!=null||source!=ReceiverNightModeSource.COMMAND)return
+                sessionScope.launch{
                     val reply=h.invoke("carlife_change_theme"){it.putExtra("mode",mode)}
                     BridgeStore.log(id,"Car night mode="+mode+" forwarded as carlife_change_theme reply="+(reply!=null))
                 }
@@ -1019,6 +1033,7 @@ class SessionController(
             BridgeStore.log(id,"Attempt $outcome before cleanup at $where: "+t.stackTraceToString().take(1500))
             throw t
         } finally {
+            themeJob?.cancel()
             ended.set(true);voiceToggle.close();startAudio.set(null);startSpeech.set(null);audioDemand.close();metrics.cancel(false);applyDynamicFps=null;applyBitrate=null;sendKey=null;carPlayAudioTestJob?.cancel();carPlayAudioTestJob=null;carWithAudioProbeJob?.cancel();carWithAudioProbeJob=null
             cleanup.close()
             withContext(NonCancellable){cleanup.awaitClosed()}

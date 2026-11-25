@@ -44,7 +44,9 @@ data class SessionState(val id:String="",val stage:Stage=Stage.IDLE,val detail:S
                         val hostUiRequest:String="尚未收到车机界面请求",val hostOptionalActions:Int=0,
                         val videoEncoding:VideoEncodingInfo?=null,val canvasFrames:CanvasFrames?=null,
                         val avcStream:AvcStreamInfo?=null,val audioEncoding:Map<Int,AudioEncodingInfo> = emptyMap(),
-                        val receiverInfo:ReceiverInfo?=null,val receiverNightMode:ReceiverNightMode?=null)
+                        val receiverInfo:ReceiverInfo?=null,val receiverNightMode:ReceiverNightMode?=null,
+                        /** Last actionable report this session; unknown raw samples remain in diagnostics. */
+                        val vehicleNight:Boolean?=null)
 enum class ReceiverNightModeSource(val wireName:String) { INFO("/info"), COMMAND("setNightMode") }
 data class ReceiverNightMode(val value:Int,val source:ReceiverNightModeSource,val at:Instant,val sequence:Long)
 data class Device(val name:String,val address:String)
@@ -118,6 +120,8 @@ data class Options(val appearance:Appearance=Appearance.SYSTEM,val color:Int=DEF
 object BridgeStore {
     private val mutable=MutableStateFlow(SessionState())
     val state=mutable.asStateFlow()
+    fun vehicleNightFor(id:String):Flow<Boolean?> =
+        state.takeWhile { it.id==id }.map { it.vehicleNight }.distinctUntilChanged()
     private val logState=MutableStateFlow<List<String>>(emptyList())
     private val sessionStartup=mutableListOf<String>()
     private val audioEvidence=linkedMapOf<String,String>()
@@ -243,7 +247,11 @@ object BridgeStore {
         nightEvidence=(nightEvidence+line).takeLast(NIGHT_HISTORY_LIMIT)
         if(::context.isInitialized)context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
             .edit().putString("lines",nightEvidence.joinToString("\n")).apply()
-        mutable.value=session.copy(receiverNightMode=sample)
+        mutable.value=session.copy(receiverNightMode=sample,vehicleNight=when(value){
+            0 -> false
+            1 -> true
+            else -> session.vehicleNight
+        })
         return true
     }
     @Synchronized fun log(id:String,message:String){appendLog(id,message,Instant.now())}

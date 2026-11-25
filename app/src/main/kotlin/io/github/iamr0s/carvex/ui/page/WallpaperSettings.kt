@@ -234,7 +234,7 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
         }
         HorizontalDivider()
         Choices(stringResource(R.string.paper_switch),book.rotation.ordinal,listOf(R.string.paper_manual,R.string.paper_timer,
-            R.string.paper_solar).map { stringResource(it) }) { change(book.copy(rotation=Rotation.entries[it])) }
+            R.string.paper_solar,R.string.paper_vehicle).map { stringResource(it) }) { change(book.copy(rotation=Rotation.entries[it])) }
         when(book.rotation) {
             Rotation.TIMER -> {
                 var text by rememberSaveable { mutableStateOf(book.interval.toString()) }
@@ -246,9 +246,11 @@ private fun WallpaperEditor(store: Wallpapers, book: WallpaperBook, layout: Canv
                 },label={Text(stringResource(R.string.paper_minutes))},isError=text.toIntOrNull() !in 1..1440,
                     singleLine=true,keyboardOptions=KeyboardOptions(keyboardType=KeyboardType.Number),modifier=Modifier.fillMaxWidth())
             }
-            Rotation.SOLAR -> {
-                SolarLocationFields(book.region) { change(book.copy(region=it)) }
+            Rotation.SOLAR, Rotation.VEHICLE -> {
+                if (book.rotation==Rotation.SOLAR) SolarLocationFields(book.region) { change(book.copy(region=it)) }
                 Choices(stringResource(R.string.paper_day),book.day,slots) { change(book.copy(day=it)) }
+                if (book.rotation==Rotation.VEHICLE) Text(stringResource(R.string.paper_night_slot, slots[1-book.day]),
+                    style=MaterialTheme.typography.bodySmall)
             }
             Rotation.MANUAL -> Unit
         }

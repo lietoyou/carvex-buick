@@ -34,6 +34,9 @@ interface CastHost : AutoCloseable {
     /** 宿主扩展动作（CarLife mixing 的 Intent 动作表）。 */
     suspend fun invoke(action: String, configure: (android.content.Intent) -> android.content.Intent = { it }): android.os.Bundle?
 
+    /** A bound host may accept vehicle appearance updates; returning is not a UI acknowledgement. */
+    val vehicleThemeSink: (suspend (Boolean) -> Unit)? get() = null
+
     /** 宿主的键码映射；不提供时协议侧按键事件按"不支持"处理。 */
     fun keyMapper(): HostKeyMapper? = null
 

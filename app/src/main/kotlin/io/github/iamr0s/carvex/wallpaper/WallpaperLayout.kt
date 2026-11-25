@@ -10,7 +10,7 @@ import kotlin.math.*
 
 internal enum class Placement { FREE, COVER, STRETCH, SOLID }
 internal const val PAPER_BASE = 0x0f1115
-internal enum class Rotation { MANUAL, TIMER, SOLAR }
+internal enum class Rotation { MANUAL, TIMER, SOLAR, VEHICLE }
 internal enum class Corner(val right:Boolean,val bottom:Boolean) {
     TOP_LEFT(false,false), TOP_RIGHT(true,false), BOTTOM_LEFT(false,true), BOTTOM_RIGHT(true,true)
 }
@@ -60,10 +60,15 @@ internal data class WallpaperBook(
     val rotation: Rotation = Rotation.MANUAL,
     val manual: Int = 0, val interval: Int = 10, val region: String = "北京", val day: Int = 0,
 ) {
-    fun slot(ms: Long): Int = when (rotation) {
+    fun slot(ms: Long, vehicleNight: Boolean? = null): Int = when (rotation) {
         Rotation.MANUAL -> manual
         Rotation.TIMER -> Math.floorMod(Math.floorDiv(ms, interval.coerceAtLeast(1) * 60_000L), 2L).toInt()
         Rotation.SOLAR -> if (location(region)?.daylight(ms) != false) day else 1 - day
+        Rotation.VEHICLE -> when (vehicleNight) {
+            false -> day
+            true -> 1 - day
+            null -> manual
+        }
     }
     fun withSheet(index: Int, sheet: Sheet) = copy(sheets = sheets.mapIndexed { i, old -> if (i == index) sheet else old })
 }

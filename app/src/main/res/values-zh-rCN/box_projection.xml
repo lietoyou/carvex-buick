@@ -26,6 +26,7 @@
     <string name="paper_geometry">底层 %1$d × %2$d · CarWith %3$d × %4$d，左下角 (%5$d, %6$d)</string>
     <string name="paper_switch">自动切换</string><string name="paper_manual">固定当前图像</string>
     <string name="paper_timer">按分钟交替</string><string name="paper_solar">按日出日落</string>
+    <string name="paper_vehicle">跟随车机昼夜（CarPlay）</string><string name="paper_night_slot">夜间使用：%1$s</string>
     <string name="paper_minutes">间隔（1 至 1440 分钟）</string>
     <string name="paper_lon">经度</string><string name="paper_lat">纬度</string>
     <string name="paper_place_name">城市或地名</string><string name="paper_search">搜索地点</string>

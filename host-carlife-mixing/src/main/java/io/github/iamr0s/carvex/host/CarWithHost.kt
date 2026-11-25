@@ -32,6 +32,7 @@ class CarWithHost(context: Context, events: HostCallbacks) : CastHost {
     override suspend fun format(width: Int, height: Int): Bundle? = delegate.format(width, height)
     override suspend fun invoke(action: String, configure: (Intent) -> Intent): Bundle? =
         delegate.invoke(action, configure)
+    override val vehicleThemeSink get() = delegate.vehicleThemeSink
     override fun keyMapper(): HostKeyMapper? = delegate.keyMapper()
     override fun capabilities(): HostCapabilities? = delegate.capabilities()
     override fun key(event: KeyEvent) = delegate.key(event)

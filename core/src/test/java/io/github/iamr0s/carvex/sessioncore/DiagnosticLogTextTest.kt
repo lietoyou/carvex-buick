@@ -1,5 +1,9 @@
 package io.github.iamr0s.carvex.sessioncore
 
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.toList
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
 import java.nio.file.Files
@@ -7,6 +11,30 @@ import java.time.Instant
 
 class DiagnosticLogTextTest {
     private fun line(index: Int) = "${Instant.EPOCH.plusMillis(index.toLong())} [session] line=$index"
+
+    @Test fun vehicleAppearanceReplaysAfterBindingAndNeverEchoesHostOrCrossesSessions() = runBlocking {
+        val id=BridgeStore.begin(1)
+        val received=mutableListOf<Boolean?>()
+        try {
+            BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.INFO,0)
+            BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,1)
+            val job=launch(Dispatchers.Unconfined) { BridgeStore.vehicleNightFor(id).toList(received) }
+            assertEquals(listOf(true),received)
+            BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,1)
+            BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,22)
+            assertEquals(22,BridgeStore.state.value.receiverNightMode?.value)
+            BridgeStore.update(id){it.copy(hostNightMode=0)}
+            assertEquals(listOf(true),received)
+            BridgeStore.recordReceiverNightMode(id,ReceiverNightModeSource.COMMAND,0)
+            val next=BridgeStore.begin(2)
+            assertTrue(job.isCompleted)
+            BridgeStore.recordReceiverNightMode(next,ReceiverNightModeSource.COMMAND,22)
+            assertNull(BridgeStore.state.value.vehicleNight)
+            BridgeStore.recordReceiverNightMode(next,ReceiverNightModeSource.INFO,1)
+            assertEquals(listOf(true,false),received)
+            assertEquals(true,BridgeStore.state.value.vehicleNight)
+        } finally { BridgeStore.idle(); BridgeStore.clearLogs() }
+    }
 
     @Test fun receiverReportsKeepRepeatsAndSurviveLogTrafficButNotClear() {
         BridgeStore.clearLogs()

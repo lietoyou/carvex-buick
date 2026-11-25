@@ -256,6 +256,16 @@ class VendorCastHost(
         }
     }
 
+    override val vehicleThemeSink: (suspend (Boolean) -> Unit)? =
+        if (config.id == "xiaomi") ::sendVehicleTheme else null
+
+    private suspend fun sendVehicleTheme(night: Boolean): Unit = withContext(Dispatchers.IO) {
+        // CarWith 4.0.21, classes6.dex, CarlifeController.r +0x35b: integer extra, not a JSON parameter.
+        checkNotNull(manager()) { "CarWith not bound" }
+            .invokeMethod(Intent("carlife_change_theme").putExtra("mode", if (night) 1 else 0))
+        Unit
+    }
+
     override suspend fun microphone(pcm: ByteArray, rate: Int, channels: Int, encoding: Int): Boolean =
         withContext(Dispatchers.IO) {
             if (closed) return@withContext false

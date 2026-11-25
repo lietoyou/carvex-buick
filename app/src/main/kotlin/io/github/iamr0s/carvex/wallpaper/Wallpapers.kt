@@ -15,9 +15,13 @@ import android.provider.OpenableColumns
 import androidx.core.content.edit
 import io.github.iamr0s.carvex.session.BackdropSource
 import io.github.iamr0s.carvex.session.CastViewport
+import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.isActive
 import java.io.File
@@ -27,6 +31,11 @@ import kotlin.math.*
 
 internal data class Photo(val bitmap: Bitmap, val originalW: Int, val originalH: Int, val mime: String? = null)
 internal data class ImageFile(val name: String?, val bytes: Long?)
+
+internal fun liveSheets(books: Flow<Pair<Long, WallpaperBook>>, nights: Flow<Boolean?>) =
+    books.combine(nights) { (ms, book), night ->
+        book.enabled to book.sheets[book.slot(ms, night)].copy(exportTone=Tone.DEFAULT)
+    }.distinctUntilChanged()
 
 internal class Wallpapers(context: Context) : BackdropSource {
     private val app = context.applicationContext
@@ -152,32 +161,31 @@ internal class Wallpapers(context: Context) : BackdropSource {
     }
 
     override fun frames(view: CastViewport, limit: Int) = flow {
-        var last: Pair<Boolean,Sheet>? = null
+        val sessionId = BridgeStore.state.value.id
+        val books = flow {
+            while (currentCoroutineContext().isActive) {
+                emit(System.currentTimeMillis() to read())
+                delay(1000)
+            }
+        }
         var cached: Photo? = null
         var cachedUri: String? = null
         try {
-            while (currentCoroutineContext().isActive) {
-                val book = read()
-                val key = book.enabled to book.sheets[book.slot(System.currentTimeMillis())].copy(exportTone=Tone.DEFAULT)
-                if (key != last) {
-                    val (enabled, sheet) = key
-                    val needPhoto = enabled && sheet.mode != Placement.SOLID && sheet.uri != null
-                    if (!needPhoto || sheet.uri != cachedUri || cached == null) {
-                        cached?.bitmap?.recycle()
-                        cached = if (needPhoto) photo(sheet.uri, limit) else null
-                        cachedUri = sheet.uri
-                    }
-                    val scale = minOf(1.0, limit.toDouble()/max(view.width, view.height),
-                        sqrt(4_000_000.0 / view.width / view.height))
-                    val flat = cached==null && !(enabled && sheet.mode==Placement.SOLID && sheet.liveTone.active)
-                    val w = if (flat) 1 else max(1,(view.width*scale).roundToInt())
-                    val h = if (flat) 1 else max(1,(view.height*scale).roundToInt())
-                    val job = currentCoroutineContext()
-                    val image = renderPaper(view,sheet,enabled,cached,false,w,h) { job.ensureActive() }
-                    emit(image)
-                    last = key
+            liveSheets(books, BridgeStore.vehicleNightFor(sessionId)).collect { (enabled, sheet) ->
+                val needPhoto = enabled && sheet.mode != Placement.SOLID && sheet.uri != null
+                if (!needPhoto || sheet.uri != cachedUri || cached == null) {
+                    cached?.bitmap?.recycle()
+                    cached = if (needPhoto) photo(sheet.uri, limit) else null
+                    cachedUri = sheet.uri
                 }
-                delay(1000)
+                val scale = minOf(1.0, limit.toDouble()/max(view.width, view.height),
+                    sqrt(4_000_000.0 / view.width / view.height))
+                val flat = cached==null && !(enabled && sheet.mode==Placement.SOLID && sheet.liveTone.active)
+                val w = if (flat) 1 else max(1,(view.width*scale).roundToInt())
+                val h = if (flat) 1 else max(1,(view.height*scale).roundToInt())
+                val job = currentCoroutineContext()
+                val image = renderPaper(view,sheet,enabled,cached,false,w,h) { job.ensureActive() }
+                emit(image)
             }
         } finally { cached?.bitmap?.recycle() }
     }

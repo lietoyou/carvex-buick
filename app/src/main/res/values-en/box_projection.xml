@@ -26,6 +26,7 @@
     <string name="paper_geometry">Canvas %1$d × %2$d · CarWith %3$d × %4$d at (%5$d, %6$d)</string>
     <string name="paper_switch">Auto switch</string><string name="paper_manual">Fixed image</string>
     <string name="paper_timer">By interval</string><string name="paper_solar">Sunrise / sunset</string>
+    <string name="paper_vehicle">Follow vehicle (CarPlay)</string><string name="paper_night_slot">Nighttime image: %1$s</string>
     <string name="paper_minutes">Interval (1–1440 minutes)</string>
     <string name="paper_lon">Longitude</string><string name="paper_lat">Latitude</string>
     <string name="paper_place_name">City or place name</string><string name="paper_search">Search places</string>
