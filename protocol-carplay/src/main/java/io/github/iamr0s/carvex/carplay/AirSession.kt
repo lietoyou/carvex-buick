@@ -139,6 +139,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     @Volatile private var micStreamId:Long?=null
     private fun micTeardownDescriptor():Map<String,Any?> = AudioTeardownDescriptor.forType(100)
     @Volatile private var runtimeCapabilities=CapabilityRegistry()
+    private val iapTrackKeys=IapTrackKeys({prefix,usage,down->
+        !stopping&&sourceContextCurrent()&&carPlayKey(prefix,usage,down)
+    },log)
     private val nowPlayingPublisher=NowPlayingPublisher{runtime.send(NowPlayingUpdate.ID,it)}
     private fun emitRuntime(bytes:ByteArray):Boolean{
         if(stopping||!options.experiment)return false
@@ -147,10 +150,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     }
     private val runtime:RuntimeIap=RuntimeIap({emitRuntime(it)},log,{state->
         log("Runtime iAP state="+state)
-        if(state in setOf(RuntimeIapState.SYNCHRONIZING,RuntimeIapState.DEGRADED,RuntimeIapState.CLOSED))runtimeCapabilities=CapabilityRegistry()
+        if(state in setOf(RuntimeIapState.SYNCHRONIZING,RuntimeIapState.DEGRADED,RuntimeIapState.CLOSED)){
+            runtimeCapabilities=CapabilityRegistry()
+            iapTrackKeys.clear()
+        }
         nowPlayingPublisher.linkReady(state==RuntimeIapState.CONTROL_READY)
         runtimeChanged(state)
     },message={command->
+        iapTrackKeys.receive(command,runtimeCapabilities)
         if(command.id in setOf(NowPlayingUpdate.START,NowPlayingUpdate.STOP,0x5003)&&
             runtimeCapabilities.sentByAccessory.any{it.value==command.id}&&
             runtimeCapabilities.receivedByAccessory.any{it.value==NowPlayingUpdate.ID}){
