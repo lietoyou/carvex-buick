@@ -50,6 +50,8 @@ import io.github.iamr0s.carvex.ui.model.Method
 import io.github.iamr0s.carvex.ui.model.ThemeMode
 import io.github.iamr0s.carvex.ui.model.UiState
 import io.github.iamr0s.carvex.R
+import io.github.iamr0s.carvex.sessioncore.BridgeStore
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.ui.tool.LocalAppInsets
 import io.github.iamr0s.carvex.ui.tool.toPaddingValues
 import kotlin.math.roundToInt
@@ -136,6 +138,14 @@ fun SettingsPage(
                     onClick = vm::readPhoneMacWithShizuku,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
                 ) { Text(stringResource(R.string.read_phone_mac)) }
+            }
+            if (io.github.iamr0s.carvex.BuildConfig.FLAVOR == "xiaomi") {
+                val options by BridgeStore.options.collectAsStateWithLifecycle()
+                SwitchRow(stringResource(R.string.keep_vehicle_bluetooth), options.keepVehicleBluetooth) { keep ->
+                    BridgeStore.configure(BridgeStore.options.value.copy(keepVehicleBluetooth = keep))
+                }
+                Text(stringResource(R.string.keep_vehicle_bluetooth_detail), style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             SwitchRow(stringResource(R.string.experimental_auth), s.experimentalAuth, vm::updateExperimentalAuth)
             Text(

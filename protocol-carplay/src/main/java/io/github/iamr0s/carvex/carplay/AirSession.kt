@@ -152,7 +152,33 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         tunnel?.let{return it.send(bytes)}
         return runtimeOutput.trySend(bytes).isSuccess
     }
+    private val bluetoothHandoff=VehicleBluetoothHandoff(options.keepVehicleBluetooth)
+    fun projectionHandoffCommitted(){
+        if(!modes3B)return
+        bluetoothHandoff.projectionReady()
+        log(if(options.keepVehicleBluetooth)"Bluetooth policy=keep; no disableBluetooth request; HFP determined by peer"
+            else "Bluetooth policy=release; waiting for authenticated runtime control")
+        maybeReleaseVehicleBluetooth()
+    }
+    private fun maybeReleaseVehicleBluetooth(){
+        if(!modes3B||options.keepVehicleBluetooth)return
+        // Runtime callbacks can run under the iAP lock. Never perform a control request there.
+        scope.launch{
+            val control=client?:return@launch
+            if(stopping||!sourceContextCurrent())return@launch
+            val command=bluetoothHandoff.claim(options.phoneMac)?:return@launch
+            try{
+                val reply=control.plist("POST","/command",command)
+                val status=reply["status"]
+                if(status==null||(status is Number&&status.toLong()==0L))
+                    log("Bluetooth disableBluetooth accepted; physical profile state not confirmed")
+                else log("Bluetooth disableBluetooth not accepted: command status="+(status as? Number?: "unknown"))
+            }catch(e:Exception){if(!stopping)log("Bluetooth disableBluetooth unconfirmed: "+(if(e is RtspClient.StatusException)"RTSP ${e.status}" else e.javaClass.simpleName))}
+        }
+    }
     private val runtime:RuntimeIap=RuntimeIap({emitRuntime(it)},log,{state->
+        bluetoothHandoff.runtime(state)
+        if(state==RuntimeIapState.CONTROL_READY)maybeReleaseVehicleBluetooth()
         log("Runtime iAP state="+state)
         if(state in setOf(RuntimeIapState.SYNCHRONIZING,RuntimeIapState.DEGRADED,RuntimeIapState.CLOSED)){
             runtimeCapabilities=CapabilityRegistry()

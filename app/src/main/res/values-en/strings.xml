@@ -166,6 +166,8 @@
         <item name="android:windowAnimationStyle">@null</item>
     </style>
     <string name="experimental_auth">Experimental authentication</string>
+    <string name="keep_vehicle_bluetooth">Keep Bluetooth after CarPlay connects</string>
+    <string name="keep_vehicle_bluetooth_detail">Applies on the next connection. When on, the app does not ask the car to disconnect Bluetooth. Hands-free calling depends on the car and phone.</string>
     <string name="experimental_auth_supporting">Uses the experimental connection flow while verifying challenge signatures, pairing signatures and encrypted data. Production certificate-chain trust is not established.</string>
     <string name="airplay_security_automatic">Security is selected automatically from supported internal profiles. Missing profiles or authentication material are reported when connecting.</string>
 </resources>

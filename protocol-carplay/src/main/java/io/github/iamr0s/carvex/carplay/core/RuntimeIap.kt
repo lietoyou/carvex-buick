@@ -108,7 +108,7 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
                         }
                     }catch(t:Exception){accepted.invalidate();throw t}
                 }
-                log("Runtime iAP link synchronized; business handoff NOT verified; retain Bluetooth")
+                log("Runtime iAP link synchronized; synchronization alone does not release Bluetooth")
                 while(!closed.get()&&!degraded.get()){
                     if(negotiate!=null)check(link.generation==authorizedGeneration&&link.linkEpoch==authorizedEpoch&&link.negotiatedControlSession!=null)
                     val command=link.poll()

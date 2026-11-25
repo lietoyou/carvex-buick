@@ -7,6 +7,7 @@ import io.github.iamr0s.carvex.carplay.core.IapLink
 import io.github.iamr0s.carvex.sessioncore.Options
 import io.github.iamr0s.carvex.carplay.core.PairIdentity
 import io.github.iamr0s.carvex.sessioncore.Resources
+import io.github.iamr0s.carvex.sessioncore.VehicleHandsFreeMonitor
 import io.github.iamr0s.carvex.sessioncore.ReceiverNightModeSource
 import io.github.iamr0s.carvex.carplay.core.RuntimeIapState
 import io.github.iamr0s.carvex.carplay.core.SecurityBinding
@@ -42,10 +43,18 @@ class CarPlayRunner(
     private val host: CarPlayHost,
     private val modes3B:Boolean=false,
 ) {
+    private var handsFree:VehicleHandsFreeMonitor?=null
+    fun projectionHandoffCommitted(air:AirSession){
+        air.projectionHandoffCommitted()
+        handsFree?.snapshot("carplay-ready")
+    }
     suspend fun openSource(onFailure:(Throwable)->Unit,
         open:suspend(suspend()->android.bluetooth.BluetoothSocket)->android.bluetooth.BluetoothSocket,
         detect:suspend(()->Unit)->Unit):Pair<android.bluetooth.BluetoothSocket,IapLink>{
-        if(modes3B)return modes3Bluetooth(context,options,resources,host::log,onFailure,open,detect)
+        if(modes3B){
+            handsFree=resources.own(VehicleHandsFreeMonitor(context,options.target,host::log)).also{it.start()}
+            return modes3Bluetooth(context,options,resources,host::log,onFailure,open,detect)
+        }
         val socket=open{Bootstrap.bluetooth(context,options,resources,host::log)}
         val link=resources.own(IapLink(socket.inputStream,socket.outputStream,host::log,onFailure))
         detect{link.start(allowDirectSyn=true)}

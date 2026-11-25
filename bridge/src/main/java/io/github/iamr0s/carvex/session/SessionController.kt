@@ -777,6 +777,7 @@ class SessionController(
                 handoff.targetAttach(targetRef,peerCandidate)
                 check(handoff.airplayReady(targetRef).committed)
                 cutoverTimer.cancel(false)
+                runner.projectionHandoffCommitted(air)
                 receiverAudio.set(air.receiverAudio)
                 if(follower!=null){
                     onDemandMic.set(!phoneMic && protocolCaps.microphone && caps.microphone && air.canStartDuplexSpeech())

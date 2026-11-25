@@ -120,6 +120,8 @@
     <string name="signal_weak">信号弱</string>
     <string name="signal_paired">已配对设备</string>
     <string name="experimental_auth">实验认证</string>
+    <string name="keep_vehicle_bluetooth">CarPlay 连接后保留蓝牙</string>
+    <string name="keep_vehicle_bluetooth_detail">下次连接生效。开启后不请求车机断开蓝牙；电话免提是否可用取决于车机和手机。</string>
     <string name="experimental_auth_supporting">使用实验连接流程，保留本次挑战签名、配对签名与加密数据校验；不代表已通过正式证书链认证。</string>
     <string name="airplay_security_automatic">安全流程由程序按内部支持配置自动选择；缺少适用配置或认证材料时会说明原因。</string>
 </resources>
