@@ -5,7 +5,8 @@
     <string name="encoding_level">H.264 Level（级别）</string>
     <string name="encoding_bitrate_mode">H.264 码率控制模式</string>
     <string name="encoding_bitrate">H.264 目标码率</string>
-    <string name="encoding_fps">H.264 帧率上限</string>
+    <string name="encoding_fps">底层画布输出帧率</string>
+    <string name="encoding_fps_range">1–240 fps，留空为自动</string>
     <string name="encoding_keyframe">H.264 关键帧间隔</string>
     <string name="encoding_note">下次连接生效。</string>
 </resources>

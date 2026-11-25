@@ -12,6 +12,7 @@
     <string name="enc_avc_options">Configuration: Profile %1$s · Level %2$s · rate control %3$s</string>
     <string name="enc_video_target">Target: %1$d FPS · %2$.2f Mbps · keyframe interval %3$d s</string>
     <string name="enc_encoded">Encoded output: %1$s</string>
+    <string name="enc_sent">Sent to CarPlay: %1$d frames · %2$.1f FPS</string>
     <string name="enc_sps">Output SPS: profile_idc %1$d · level_idc %2$d · constraints %3$s</string>
     <string name="enc_sps_pending">Output SPS: not received yet</string>
     <string name="enc_audio">Negotiated audio output</string>

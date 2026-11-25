@@ -5,7 +5,8 @@
     <string name="encoding_level">H.264 level</string>
     <string name="encoding_bitrate_mode">H.264 bitrate mode</string>
     <string name="encoding_bitrate">H.264 target bitrate</string>
-    <string name="encoding_fps">H.264 frame rate limit</string>
+    <string name="encoding_fps">Output canvas frame rate</string>
+    <string name="encoding_fps_range">1–240 fps · Leave empty for Automatic</string>
     <string name="encoding_keyframe">H.264 keyframe interval</string>
     <string name="encoding_note">Changes apply on the next connection.</string>
 </resources>

@@ -72,6 +72,7 @@ private fun CanvasAndVideo(state:SessionState) {
         option(video.level,AvcOptions.levels), option(video.bitrateMode,AvcOptions.modes)))
     Detail(stringResource(R.string.enc_video_target, state.targetFps, state.targetBitrate/1_000_000.0, video.keyframeSeconds))
     Detail(stringResource(R.string.enc_encoded, frameText(state.canvasFrames?.encoded)))
+    Detail(stringResource(R.string.enc_sent, state.frames, state.sentFps))
     state.avcStream?.let {
         Detail(stringResource(R.string.enc_sps, it.profileIdc, it.levelIdc, hex(it.constraints.toLong())))
     } ?: Detail(stringResource(R.string.enc_sps_pending))

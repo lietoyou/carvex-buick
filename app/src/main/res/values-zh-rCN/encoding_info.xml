@@ -12,6 +12,7 @@
     <string name="enc_avc_options">生效配置：Profile %1$s · Level %2$s · 码率控制 %3$s</string>
     <string name="enc_video_target">目标 %1$d FPS · %2$.2f Mbps · 关键帧间隔 %3$d 秒</string>
     <string name="enc_encoded">编码输出：%1$s</string>
+    <string name="enc_sent">发往 CarPlay：累计 %1$d 帧 · %2$.1f FPS</string>
     <string name="enc_sps">输出码流 SPS：profile_idc %1$d · level_idc %2$d · 约束标志 %3$s</string>
     <string name="enc_sps_pending">输出码流 SPS：尚未收到</string>
     <string name="enc_audio">已协商的音频输出</string>

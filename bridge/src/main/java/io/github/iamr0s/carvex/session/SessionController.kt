@@ -141,6 +141,7 @@ class SessionController(
         val mediaOrder=HostMediaOrder.forEntry(fromHost,localContent!=null)
         val hostOnlyVideo=mediaOrder==HostMediaOrder.AFTER_RECEIVER
         val requestedViewport=if(fromHost)castViewport?.invoke() else null
+        val clockedCanvas=requestedViewport!=null
         val voiceToggle=r.own(VoiceButtonToggle())
         val receiverAudio=AtomicReference<List<AudioCapabilities.Entry>>(emptyList())
         val startAudio=AtomicReference<((Int,ByteArray,PcmFormat)->Boolean)?>(null)
@@ -366,6 +367,10 @@ class SessionController(
             override fun fps(value:Int){
                 if(!ended.get()){
                     if(value<=0){BridgeStore.log(id,"${"Invalid host FPS request ignored: "}${value}");return}
+                    if(clockedCanvas){
+                        BridgeStore.log(id,"Host FPS hint=$value; independent canvas cadence unchanged")
+                        return
+                    }
                     BridgeStore.log(id,"${"Dynamic FPS requested="}${value}")
                     pendingHostFps.set(value)
                     applyDynamicFps?.invoke(value)
@@ -818,13 +823,15 @@ class SessionController(
                 val queriedHeight=if(format?.containsKey("height")==true)format.getInt("height") else activeScreen.height
                 val proportional=queriedWidth>0&&queriedHeight>0&&activeScreen.width.toLong()*queriedHeight==activeScreen.height.toLong()*queriedWidth
                 val requested=requestedViewport
-                val supported=VideoEncoder.supportedFps(format)
-                val hostFpsHint=if(encoding.fpsCap==null)
-                    (format?.getInt("fps")?:format?.getInt("maxFPS"))?.takeIf{it>0}
-                else listOfNotNull(format?.getInt("fps"),format?.getInt("maxFPS")).filter{it>0}.minOrNull()
-                val negotiatedLimit=minOf(activeScreen.fps,hostFpsHint?:Int.MAX_VALUE)
+                // A composited host supplies pixels, not an encoded stream or codec constraints.
+                val codecHints=format.takeUnless{clockedCanvas}
+                val supported=VideoEncoder.supportedFps(codecHints)
+                val hostFpsHint=listOf("fps","maxFPS").firstNotNullOfOrNull{key->
+                    format?.takeIf{it.containsKey(key)}?.getInt(key)?.takeIf{it>0}
+                }
+                val limit=if(clockedCanvas)activeScreen.fps else minOf(activeScreen.fps,hostFpsHint?:Int.MAX_VALUE)
                 val viewport=requested?.resolve(CanvasSize(activeScreen.width,activeScreen.height),
-                    {size->supported(size.width,size.height,negotiatedLimit)!=null}) {reason->
+                    {size->supported(size.width,size.height,encoding.outputFps?:limit)!=null}) {reason->
                     BridgeStore.log(id,"Canvas fallback: $reason; requested=$requested; composing full /info display")
                 }
                 val hostWidth=viewport?.width?:if(proportional)queriedWidth else activeScreen.width
@@ -833,14 +840,11 @@ class SessionController(
                 BridgeStore.log(id,"${"Video geometry: receiver="}${activeScreen.width}${"x"}${activeScreen.height}${" host="}${hostWidth}${"x"}${hostHeight}${" proportional="}${proportional}")
                 projectionGeometry.set(if(viewport==null) ProjectionGeometry(activeScreen.width,activeScreen.height,hostWidth,hostHeight)::map
                     else {sample->viewport.map(sample,activeScreen.width,activeScreen.height)})
-                // 帧率：接收端 maxFPS 与车机建议都只是上限，取较小者；编码器再夹一次。
-                val receiverFps=activeScreen.fps
-                val limit=encoding.fpsLimit(negotiatedLimit){supported(hostWidth,hostHeight,it)}
-                val fps=requireNotNull(supported(hostWidth,hostHeight,limit)){"No supported initial FPS"}
-                BridgeStore.log(id,"Video limits: receiverFPS="+receiverFps+" hostFpsHint="+hostFpsHint+" limit="+limit+" chosen="+fps)
+                val fps=encoding.canvasFps(limit){supported(hostWidth,hostHeight,it)}
+                BridgeStore.log(id,"Video cadence: receiver=${activeScreen.fps} hostHint=$hostFpsHint manual=${encoding.outputFps} output=$fps clockedCanvas=$clockedCanvas")
                 // 码率：取双方候选里的**最高**；车机建议若基于更大的画布，先按像素比缩到实际编码尺寸。
                 // 编码器的 bitrateRange 只用于夹取上限，永远不当候选值。
-                val videoCeiling=VideoEncoder.supportedBitrate(format)?.last?.takeIf{it>0}
+                val videoCeiling=VideoEncoder.supportedBitrate(codecHints)?.last?.takeIf{it>0}
                 val actualPixels=hostWidth.toLong()*hostHeight
                 val hintWidth=format?.getInt("width")?.takeIf{it>0}
                 val hintHeight=format?.getInt("height")?.takeIf{it>0}
@@ -852,13 +856,13 @@ class SessionController(
                 val nominal=nominalBitrate(hostWidth,hostHeight,fps)
                 val candidates=listOfNotNull(normalizedHint,nominal)
                 var bitrate=encoding.startingBitrate(candidates.max(),videoCeiling)
-                val interval=encoding.keyframeInterval(format?.takeIf{it.containsKey("i-frame-interval")}?.getInt("i-frame-interval"))
+                val interval=encoding.keyframeInterval(codecHints?.takeIf{it.containsKey("i-frame-interval")}?.getInt("i-frame-interval"))
                 BridgeStore.log(id,"Encoding preferences=$encoding; AVC fps=$fps intervalSeconds=$interval")
                 BridgeStore.log(id,"Video bitrate="+bitrate+" candidates="+candidates+
                     " (hostHint="+hostHint+" normalized="+normalizedHint+" nominal="+nominal+
                     " hintPixels="+hintPixels+" actualPixels="+actualPixels+" codecCeiling="+videoCeiling+")")
                 val firstFrameDetail=if(hostOnlyVideo)"宿主首帧已写入车机视频通道，显示待车机确认" else "首个视频帧已写入通道；车机画面、触摸和持续运行尚待实机确认"
-                fun makeEncoder(rate:Int)=VideoEncoder(hostWidth,hostHeight,rate,bitrate,format,r,{b,config,pts->air.send(b,config,pts)},{n->
+                fun makeEncoder(rate:Int)=VideoEncoder(hostWidth,hostHeight,rate,bitrate,codecHints,r,{b,config,pts->air.send(b,config,pts)},{n->
                     val count=frames.incrementAndGet();bytes.addAndGet(n.toLong())
                     if(count==1L&&!ended.get()){
                         if(hostOnlyVideo)BridgeStore.log(id,firstFrameDetail)
@@ -882,7 +886,8 @@ class SessionController(
                     // second of a still picture would bury everything else.
                     "idle-repeat"->if(idleRepeats.getAndIncrement()==0L)BridgeStore.log(id,"still picture: encoder has no output, resending the last frame every second to keep the media stream alive")
                     "idle-repeat-failed"->if(idleRepeatFailures.getAndIncrement()==0L)BridgeStore.log(id,"still-picture resend failed: the frame source cannot resubmit the current frame")
-                    "front-surface-on"->BridgeStore.log(id,"encoder front surface established; it resends P frames for still pictures")
+                    "front-surface-on"->BridgeStore.log(id,if(clockedCanvas)"Canvas compositor ready; $fps fps clock starts with the first host image"
+                        else "encoder front surface established; it resends P frames for still pictures")
                     "front-surface-off","front-surface-rejected"->BridgeStore.log(id,
                         if(viewport!=null)"Required canvas compositor unavailable; cannot start video"
                         else "Encoder front surface unavailable; frame source feeds the encoder directly")
@@ -893,7 +898,7 @@ class SessionController(
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
                     // gets a P frame, and it costs a blit per frame plus a few frames of latency.
                     frontSurface=(o.frontSurface&&fromHost)||viewport!=null,viewport=viewport,background=if(viewport?.fullCanvas==false)backdrop else null,
-                    keyframeInterval=interval,avc=encoding.avc,logAvc={BridgeStore.log(id,it)})
+                    keyframeInterval=interval,avc=encoding.avc,clockedCanvas=clockedCanvas,logAvc={BridgeStore.log(id,it)})
                 val v=r.own(makeEncoder(fps));video.set(v)
                 BridgeStore.log(id,"${"AVC selected name="}${v.encoderName}${" hardware="}${v.hardwareAccelerated}${" size="}${hostWidth}${"x"}${hostHeight}${" fps="}${fps}${" bitrate="}${v.initialBitrate}")
                 val applied=VideoEncodingInfo(viewport?.inputWidth?:hostWidth,viewport?.inputHeight?:hostHeight,
@@ -968,7 +973,7 @@ class SessionController(
                 }
                 var currentFps=fps
                 val requestRevision=AtomicLong()
-                applyDynamicFps={requested ->
+                if(!clockedCanvas)applyDynamicFps={requested ->
                     val revision=requestRevision.incrementAndGet()
                     sessionScope.launch(Dispatchers.IO){
                         delay(500)

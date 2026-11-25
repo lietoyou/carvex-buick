@@ -12,7 +12,7 @@ internal class EncodingPrefs(context: Context) {
         fun preset(key: String, choices: Collection<Int>) = prefs.getInt(key, -1).takeIf { it in choices }
         return EncodingSettings(
             preset("bitrate_mbps", EncodingSettings.bitrates),
-            preset("fps_cap", EncodingSettings.frameRates),
+            prefs.getInt("canvas_fps",prefs.getInt("fps_cap",0)).takeIf{it in EncodingSettings.frameRates},
             preset("keyframe_seconds", EncodingSettings.keyframeIntervals),
             AvcOptions(preset("avc_profile", AvcOptions.profiles.keys), preset("avc_level", AvcOptions.levels.keys),
                 preset("avc_bitrate_mode", AvcOptions.modes.keys)),
@@ -22,7 +22,8 @@ internal class EncodingPrefs(context: Context) {
     fun save(value: EncodingSettings) {
         prefs.edit {
             putInt("bitrate_mbps", value.bitrateMbps ?: 0)
-            putInt("fps_cap", value.fpsCap ?: 0)
+            putInt("canvas_fps", value.outputFps ?: 0)
+            remove("fps_cap")
             putInt("keyframe_seconds", value.keyframeSeconds ?: 0)
             remove("music_channel")
             remove("music_stream_type")

@@ -4,6 +4,7 @@ import android.graphics.SurfaceTexture
 import android.graphics.Bitmap
 import android.opengl.GLUtils
 import android.opengl.EGL14
+import android.opengl.EGLExt
 import android.opengl.EGLConfig
 import android.opengl.EGLContext
 import android.opengl.EGLDisplay
@@ -32,9 +33,9 @@ fun interface BackdropSource {
 /** Front surface between the picture source and the encoder input surface.
  *
  * The picture source - the CarWith host or the app-owned virtual display - renders into [surface]
- * instead of the codec's own input surface. Every submitted frame is blitted through EGL onto the
- * codec surface, and the newest frame stays bound to the texture, so a source that has stopped
- * changing can still be repeated on demand.
+ * instead of the codec's own input surface. The latest image stays bound to the texture. In
+ * clocked mode the EGL thread submits that image on the output timeline; otherwise submissions
+ * are driven by the source or an explicit repeat.
  *
  * That repeat is the whole point. MediaCodec has no "produce one more frame" parameter: with surface
  * input the only way to make the encoder emit anything is to submit a buffer, and the platform's own
@@ -52,7 +53,7 @@ class EncoderFrontSurface private constructor(
     private val display:EGLDisplay,private val context:EGLContext,private val window:EGLSurface,
     private val texture:SurfaceTexture,private val textureId:Int,
     private val program:Int,private val matrix:Int,private val sampler:Int,private val quad:FloatBuffer,
-    private val viewport:CastViewport?,private val backdrop:Backdrop?
+    private val viewport:CastViewport?,private val backdrop:Backdrop?,fixedFps:Int?
 ):AutoCloseable {
     /** Where the picture source renders. The encoder only ever sees what this blits. */
     val surface:Surface=Surface(texture)
@@ -69,10 +70,19 @@ class EncoderFrontSurface private constructor(
     @Volatile private var minIntervalNs=0L
     /** When a frame actually reached the codec; read and written on the GL thread only. */
     private var lastBlitNs=0L
+    private val cadence=fixedFps?.let(::CanvasCadence)
+    private val tick=object:Runnable {
+        override fun run() {
+            if(closed.get())return
+            val clock=checkNotNull(cadence)
+            clock.due(System.nanoTime())?.let{draw(it)}
+            if(!closed.get())handler.postDelayed(this,clock.delayMsAfterDraw(System.nanoTime()))
+        }
+    }
 
     /** Submits the newest frame again. The picture did not change, so the codec codes it as a skip
      *  P frame; that small repeat is what keeps a still source producing media packets. */
-    fun repeat(){schedule(::draw)}
+    fun repeat(){if(cadence==null)schedule{draw()}}
 
     private fun schedule(work:()->Unit){if(!closed.get()&&pending.compareAndSet(false,true))handler.post(work)}
 
@@ -80,7 +90,7 @@ class EncoderFrontSurface private constructor(
      *  is free to ignore, so a rate that must actually hold has to be enforced here. */
     fun setMinInterval(nanoseconds:Long){minIntervalNs=nanoseconds.coerceAtLeast(0)}
 
-    private fun draw(){
+    private fun draw(ptsNs:Long?=null){
         if(closed.get())return
         pending.set(false)
         try {
@@ -102,6 +112,7 @@ class EncoderFrontSurface private constructor(
                 GLES20.glViewport(viewport.left,viewport.bottom,viewport.inputWidth,viewport.inputHeight)
             }
             paint(program,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,textureId,sampler,matrix,transform)
+            if(ptsNs!=null)check(EGLExt.eglPresentationTimeANDROID(display,window,ptsNs))
             if(EGL14.eglSwapBuffers(display,window))submissions.incrementAndGet()
             lastBlitNs=System.nanoTime()
         }catch(t:Throwable){
@@ -126,6 +137,7 @@ class EncoderFrontSurface private constructor(
 
     override fun close(){
         if(!closed.compareAndSet(false,true))return
+        handler.removeCallbacks(tick)
         val done=CountDownLatch(1)
         val release=Runnable{
             try {
@@ -194,14 +206,14 @@ class EncoderFrontSurface private constructor(
             "void main(){gl_FragColor=texture2D(uSampler,vTexture);}\n"
 
         /** Builds the front surface, or null when this device refuses the EGL setup. */
-        fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:BackdropSource?=null,log:(String)->Unit):EncoderFrontSurface? {
+        fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:BackdropSource?=null,fixedFps:Int?=null,log:(String)->Unit):EncoderFrontSurface? {
             if(width<=0||height<=0)return null
             val thread=HandlerThread("encoder-front").apply{start()}
             val handler=Handler(thread.looper)
             val ready=CountDownLatch(1)
             var built:EncoderFrontSurface?=null
             handler.post{
-                try{built=build(width,height,target,thread,handler,viewport,background,log)}
+                try{built=build(width,height,target,thread,handler,viewport,background,fixedFps,log)}
                 finally{ready.countDown()}
             }
             if(!runCatching{ready.await(5,TimeUnit.SECONDS)}.getOrDefault(false)){
@@ -215,7 +227,7 @@ class EncoderFrontSurface private constructor(
             return result
         }
 
-        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,viewport:CastViewport?,background:BackdropSource?,log:(String)->Unit):EncoderFrontSurface? {
+        private fun build(width:Int,height:Int,target:Surface,thread:HandlerThread,handler:Handler,viewport:CastViewport?,background:BackdropSource?,fixedFps:Int?,log:(String)->Unit):EncoderFrontSurface? {
             var display:EGLDisplay=EGL14.EGL_NO_DISPLAY
             var context:EGLContext=EGL14.EGL_NO_CONTEXT
             var window:EGLSurface=EGL14.EGL_NO_SURFACE
@@ -240,6 +252,7 @@ class EncoderFrontSurface private constructor(
                 window=EGL14.eglCreateWindowSurface(display,config,target,intArrayOf(EGL14.EGL_NONE),0)
                 check(window!=EGL14.EGL_NO_SURFACE){"eglCreateWindowSurface failed"}
                 check(EGL14.eglMakeCurrent(display,window,window,context)){"eglMakeCurrent failed"}
+                if(fixedFps!=null)EGL14.eglSwapInterval(display,0)
                 val names=IntArray(1)
                 GLES20.glGenTextures(1,names,0)
                 val textureId=names[0]
@@ -265,7 +278,7 @@ class EncoderFrontSurface private constructor(
                 }.onFailure{log("backdrop-unavailable")}.getOrNull() else null
                 val texture=SurfaceTexture(textureId).apply{setDefaultBufferSize(viewport?.inputWidth?:width,viewport?.inputHeight?:height)}
                 val created=EncoderFrontSurface(width,height,thread,handler,log,display,context,window,texture,textureId,
-                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop)
+                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop,fixedFps)
                 // The listener runs on the GL thread, so a submission and the blit that answers it never
                 // race; the pending flag collapses a burst into one blit.
                 texture.setOnFrameAvailableListener({created.markFresh()},handler)
@@ -321,8 +334,14 @@ class EncoderFrontSurface private constructor(
     }
 
     private fun markFresh(){
+        if(closed.get())return
         arrivals.incrementAndGet()
         fresh.set(true)
+        if(cadence!=null){
+            // Release producer buffers at source speed; only the clock submits to the encoder.
+            if(drain() && cadence.start(System.nanoTime()))tick.run()
+            return
+        }
         // A repeat request is never throttled - it happens once a second and is what keeps a still
         // picture alive. Real submissions are: one arriving faster than the requested rate is consumed
         // without being drawn, so the encoder is fed no more frames than the rate allows.
@@ -331,20 +350,22 @@ class EncoderFrontSurface private constructor(
         // of it, and the result reads as stutter rather than as a rate limit. The margin leaves real
         // overshoot limited while keeping that boundary harmless.
         val min=minIntervalNs
-        if(min>0L&&System.nanoTime()-lastBlitNs<min-min/8)schedule(::drain) else schedule(::draw)
+        if(min>0L&&System.nanoTime()-lastBlitNs<min-min/8)schedule{drain()} else schedule{draw()}
     }
 
     /** Consumes a submission without drawing it. Skipping this would leave the picture source blocked
      *  in queueBuffer once its buffer queue fills up, which is worse than the frame meant to be
      *  dropped: the source would stall instead of merely being sampled less often. */
-    private fun drain(){
+    private fun drain():Boolean {
         pending.set(false)
-        if(closed.get())return
-        try {
-            if(!EGL14.eglMakeCurrent(display,window,window,context))return
+        if(closed.get())return false
+        return try {
+            if(!EGL14.eglMakeCurrent(display,window,window,context))return false
             if(fresh.getAndSet(false))texture.updateTexImage()
+            true
         }catch(t:Throwable){
             if(drawFailure.compareAndSet(false,true))log("front-surface-draw-failed")
+            false
         }
     }
 }

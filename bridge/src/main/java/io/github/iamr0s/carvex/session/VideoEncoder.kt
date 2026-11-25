@@ -22,7 +22,8 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
      *  when the source is not ours to repaint, but it costs a full-screen blit per frame and adds
      *  three to four frames of latency, so it is opt-in and off by default. */
     private val frontSurface:Boolean,viewport:CastViewport?=null,background:BackdropSource?=null,
-    keyframeInterval:Int,avc:AvcOptions=AvcOptions.automatic,private val logAvc:(String)->Unit={}):AutoCloseable {
+    keyframeInterval:Int,avc:AvcOptions=AvcOptions.automatic,private val clockedCanvas:Boolean=false,
+    private val logAvc:(String)->Unit={}):AutoCloseable {
     companion object {
         /** Cadence of the still-picture media heartbeat. A picture can stay still for a long time,
          *  and the silence that follows is what a receiver reports as a lost video, so one repeat a
@@ -72,14 +73,14 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
             val bitrate:Int,val levelCaps:MediaCodecInfo.VideoCapabilities?,val selected:AvcOptions)
 
         private fun openInput(width:Int,height:Int,fps:Int,bitrate:Int,interval:Int,hostFormat:Bundle?,
-            preference:AvcOptions,log:(String)->Unit):Started {
+            preference:AvcOptions,clocked:Boolean,log:(String)->Unit):Started {
             fun field(key:String)=hostFormat?.takeIf{it.containsKey(key)}?.getInt(key)
             val host=AvcOptions(field(MediaFormat.KEY_PROFILE),field(MediaFormat.KEY_LEVEL),field(MediaFormat.KEY_BITRATE_MODE))
             val available=candidates(hostFormat).filter{runCatching{
                 it.caps.videoCapabilities?.areSizeAndRateSupported(width,height,fps.toDouble())==true
             }.getOrDefault(false)}
             val errors=mutableListOf<Exception>()
-            val passes=if(preference==AvcOptions.automatic)listOf(false) else listOf(true,false)
+            val passes=if(preference==AvcOptions.automatic)listOf(false) else if(clocked)listOf(true) else listOf(true,false)
             for(manual in passes){
                 if(!manual && preference!=AvcOptions.automatic)
                     log("AVC using host/automatic settings (${host.description()}); preference unavailable or specified by host")
@@ -100,7 +101,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
                             if(fits)levelCaps=limits
                             fits
                         }?:continue
-                        val format=encoderFormat(width,height,fps,target,interval,selected)
+                        val format=encoderFormat(width,height,fps,target,interval,selected,clocked)
                         if(manual && !caps.isFormatSupported(format))continue
                         codec=MediaCodec.createByCodecName(info.name)
                         codec.configure(format,null,null,MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -116,25 +117,26 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
                     }
                 }
             }
-            throw IllegalStateException("No available AVC Surface encoder for ${width}x${height}@$fps with host ${host.description()}")
+            throw IllegalStateException("没有可用的 H.264 编码配置：${width}x${height} @ $fps fps，${preference.description()}。请调整参数或选择自动。")
                 .also{error->errors.forEach(error::addSuppressed)}
         }
-        private fun encoderFormat(width:Int,height:Int,fps:Int,target:Int,interval:Int,selected:AvcOptions)=
+        private fun encoderFormat(width:Int,height:Int,fps:Int,target:Int,interval:Int,selected:AvcOptions,clocked:Boolean)=
             MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC,width,height).apply{
                 setInteger(MediaFormat.KEY_COLOR_FORMAT,MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
                 setInteger(MediaFormat.KEY_BIT_RATE,target)
                 setInteger(MediaFormat.KEY_FRAME_RATE,fps)
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES,0)
                 setInteger(MediaFormat.KEY_I_FRAME_INTERVAL,interval)
-                setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps.toFloat())
-                // Per-frame repeat hint; the still-picture heartbeat is independent.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,(1_000_000L/fps).coerceAtLeast(1))
+                if(!clocked){
+                    setFloat(MediaFormat.KEY_MAX_FPS_TO_ENCODER,fps.toFloat())
+                    setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER,(1_000_000L/fps).coerceAtLeast(1))
+                }
                 selected.profile?.let{setInteger(MediaFormat.KEY_PROFILE,it)}
                 selected.level?.let{setInteger(MediaFormat.KEY_LEVEL,it)}
                 selected.mode?.let{setInteger(MediaFormat.KEY_BITRATE_MODE,it)}
             }
     }
-    private val started=openInput(width,height,fps,bitrate,keyframeInterval,hostFormat,avc,logAvc)
+    private val started=openInput(width,height,fps,bitrate,keyframeInterval,hostFormat,avc,clockedCanvas,logAvc)
     private val codec=started.codec
     private val closed=AtomicBoolean(false)
     private val producing=AtomicBoolean(true)
@@ -178,7 +180,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
         // Only built on request: the front surface is what lets a still picture be resubmitted, but it
         // also costs a full-screen blit per frame and a few frames of added latency, and a source that
         // repaints on request needs neither.
-        front=if(frontSurface)EncoderFrontSurface.create(width,height,codecSurface,viewport,background){message->diagnostic(message,1)} else null
+        front=if(frontSurface)EncoderFrontSurface.create(width,height,codecSurface,viewport,background,fps.takeIf{clockedCanvas}){message->diagnostic(message,1)} else null
         if(viewport!=null && front==null){
             runCatching{codec.stop()};runCatching{codec.release()};codecSurface.release()
             error("Cannot compose the requested viewport: EGL unavailable")
@@ -187,7 +189,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
         surface=front?.surface?:codecSurface
     }
     /** True when a still picture has a way back into the encoder. */
-    private fun canRepeat()=front!=null||repeatFrame!=null
+    private fun canRepeat()=!clockedCanvas&&(front!=null||repeatFrame!=null)
     /** Resubmits the current picture through whichever path owns it. */
     private fun repeatPicture(){
         val frontSurface=front
@@ -340,7 +342,7 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     }
     fun setFrameRate(value:Int):Boolean {
         require(value>0)
-        if(closed.get()||!producing.get())return false
+        if(clockedCanvas||closed.get()||!producing.get())return false
         return runCatching{
             if(started.levelCaps?.areSizeAndRateSupported(width,height,value.toDouble())==false)return false
             codec.setParameters(Bundle().apply{
