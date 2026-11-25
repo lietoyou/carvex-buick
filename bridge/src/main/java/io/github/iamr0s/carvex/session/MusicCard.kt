@@ -1,0 +1,60 @@
+package io.github.iamr0s.carvex.session
+
+import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.launch
+
+/** One host connection. Text and selection changes are ordered; slow image work is conflated. */
+internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->ByteArray?,
+    private val text:(Track,Boolean)->Unit,private val image:(ByteArray?)->Unit,
+    private val log:(String)->Unit,private val sameImageAcrossTracks:(S)->Boolean={false}):AutoCloseable {
+    private data class Request<S>(val ticket:Long,val source:S)
+    private var ticket=0L
+    private var closed=false
+    private var track=Track()
+    private var source:S?=null
+    private var failedAt:Long?=null
+    private var jpeg:ByteArray?=null
+    private val jobs=Channel<Request<S>>(Channel.CONFLATED)
+    private val worker=scope.launch(Dispatchers.IO){
+        for(job in jobs){
+            if(!synchronized(this@MusicCard){!closed&&job.ticket==ticket})continue
+            val result=try{encode(job.source)}catch(_:Exception){null}
+            synchronized(this@MusicCard){
+                if(!closed&&job.ticket==ticket){
+                    if(result==null){failedAt=System.nanoTime();log("Artwork input unreadable")}
+                    else if(jpeg?.contentEquals(result)!=true){jpeg=result;image(result)}
+                }
+            }
+        }
+    }
+    @Synchronized fun update(delta:Track,input:S?=null,reportsImage:Boolean=false){
+        if(closed)return
+        fun <T> different(a:T?,b:T?)=a!=null&&b!=null&&a!=b
+        val changed=different(delta.title,track.title)||different(delta.artist,track.artist)||
+            different(delta.album,track.album)||different(delta.queueIndex,track.queueIndex)||
+            different(delta.appName,track.appName)||different(delta.durationMs,track.durationMs)
+        if(changed){
+            // A lyric title can change while the host supplies the very same image.
+            if(input==null||source!=input||!sameImageAcrossTracks(input))invalidate()
+            track=Track()
+        }
+        track=track.copy(title=delta.title?:track.title,artist=delta.artist?:track.artist,
+            album=delta.album?:track.album,durationMs=delta.durationMs?:track.durationMs,
+            elapsedMs=delta.elapsedMs?:track.elapsedMs,appName=delta.appName?:track.appName,
+            queueIndex=delta.queueIndex?:track.queueIndex,queueCount=delta.queueCount?:track.queueCount)
+        text(delta,changed)
+        // An image with no item identity cannot be safely attached to the last song.
+        if(!reportsImage||delta.title.isNullOrBlank())return
+        if(input==null){if(source!=null||jpeg!=null)invalidate();return}
+        if(input!=source||failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
+            failedAt=null;source=input;jobs.trySend(Request(++ticket,input))
+        }
+    }
+    private fun invalidate(){ticket++;source=null;failedAt=null;jpeg=null;image(null)}
+    @Synchronized fun noItem(){if(!closed){invalidate();track=Track();text(Track(title="",artist="",album=""),true)}}
+    @Synchronized fun replay(){if(!closed){text(track,true);jpeg?.let(image)}}
+    @Synchronized override fun close(){closed=true;ticket++;source=null;jpeg=null;jobs.cancel();worker.cancel()}
+}

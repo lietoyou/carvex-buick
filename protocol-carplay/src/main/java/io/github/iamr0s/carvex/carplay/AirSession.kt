@@ -147,6 +147,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         !stopping&&sourceContextCurrent()&&carPlayKey(prefix,usage,down)
     },log)
     private val nowPlayingPublisher=NowPlayingPublisher{runtime.send(NowPlayingUpdate.ID,it)}
+    private val subscriptionLock=Any()
+    private var runtimeOwnsNowPlaying=false
     private fun emitRuntime(bytes:ByteArray):Boolean{
         if(stopping||!options.experiment)return false
         tunnel?.let{return it.send(bytes)}
@@ -184,7 +186,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             runtimeCapabilities=CapabilityRegistry()
             iapTrackKeys.clear()
         }
-        nowPlayingPublisher.linkReady(state==RuntimeIapState.CONTROL_READY)
+        synchronized(subscriptionLock){
+            if(state==RuntimeIapState.CONTROL_READY)runtimeOwnsNowPlaying=true
+            nowPlayingPublisher.linkReady(state==RuntimeIapState.CONTROL_READY)
+        }
         runtimeChanged(state)
     },message={command->
         iapTrackKeys.receive(command,runtimeCapabilities)
@@ -192,7 +197,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             runtimeCapabilities.sentByAccessory.any{it.value==command.id}&&
             runtimeCapabilities.receivedByAccessory.any{it.value==NowPlayingUpdate.ID}){
             if(command.id==0x5003)nowPlayingPublisher.setInfo(requireNotNull(command.fields))
-            else nowPlayingPublisher.command(command.id,requireNotNull(command.fields))
+            else {
+                val fields=command.fields?:return@RuntimeIap
+                if(nowPlayingPublisher.command(command.id,fields)&&modes3B){
+                    val wanted=command.id==NowPlayingUpdate.START&&
+                        NowPlayingUpdate.selection(fields)?.attributes?.contains(NowPlayingUpdate.Attribute(0,0x1a))==true
+                    runtimeArtworkSubscription(wanted)
+                }
+            }
         }
     },negotiate={link->
         Bootstrap.negotiateRuntimeIdentification(link,options.phoneMac,options.carPlayName,PairStore(context).identity(),
@@ -687,11 +699,16 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             catch(t:RtspClient.StatusException){logSetupEncryptionRoute("video",t.status);throw t}
         // 链路已可用于上行消息：打开 Now Playing 发布器，并把识别阶段暂存的 5000 订阅补上，
         // 否则车机的订阅在 Bootstrap 里被当未知命令丢弃，之后永远不会收到 5001。
-        nowPlayingPublisher.linkReady(true)
-        NowPlayingUpdate.pendingSubscription?.let{
-            nowPlayingPublisher.command(NowPlayingUpdate.START,it)
+        synchronized(subscriptionLock){
+            val pending=NowPlayingUpdate.pendingSubscription
             NowPlayingUpdate.pendingSubscription=null
-            log("Now Playing subscription replayed from bootstrap")
+            if(!modes3B||!runtimeOwnsNowPlaying){
+                nowPlayingPublisher.linkReady(true)
+                pending?.let{
+                    nowPlayingPublisher.command(NowPlayingUpdate.START,it)
+                    log("Now Playing subscription replayed from bootstrap")
+                }
+            }
         }
         video=connectedSocket(address,screenReply.dataPort)
         // RECORD 没有正文（第 06 章）；发空 plist 会让对端把已配置的流当成无输入。
@@ -1024,6 +1041,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     /** Cache real metadata until this Link subscribes. False means no selected update was sent. */
     fun nowPlaying(track:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean =
         nowPlayingPublisher.update(track,replaceMedia)
+    private fun runtimeArtworkSubscription(wanted:Boolean)=runtime.artworkSubscription(wanted)
+    fun nowPlayingArtwork(bytes:ByteArray?){if(modes3B&&!stopping)runtime.artwork(bytes)}
     /** Firmware message 5201. The caller must have an active 5200 subscription. */
     fun navigationRouteUpdate(values:List<Pair<Int,ByteArray>>):Boolean =
         if(!NavigationGuidance.active) false

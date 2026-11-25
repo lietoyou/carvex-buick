@@ -7,8 +7,7 @@ import org.json.JSONObject
 /**
  * Normalizes the vehicle-music Intent without treating private field names
  * as an iAP2 schema. Only fields with a known Now Playing analogue are
- * copied. Artwork and playback-state values remain diagnostic until their
- * wire mapping is independently confirmed.
+ * copied. The separately delivered artwork is not a text metadata field.
  */
 internal object CarLifeMusicIntent {
     private const val ACTION = "carlife_vehicle_music_info"
@@ -67,8 +66,4 @@ internal object CarLifeMusicIntent {
         )
     }
 
-    fun hasArtwork(intent: Intent): Boolean =
-        intent.action == ACTION && listOf("cover", "artwork", "MediaAlbumArt", "MediaArtwork").any {
-            intent.extras?.containsKey(it) == true
-        }
 }

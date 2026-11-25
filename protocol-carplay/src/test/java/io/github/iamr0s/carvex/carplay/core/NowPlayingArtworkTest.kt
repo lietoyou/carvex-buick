@@ -1,0 +1,48 @@
+package io.github.iamr0s.carvex.carplay.core
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class NowPlayingArtworkTest {
+    private class Peer {
+        val ids=mutableListOf<Int>()
+        val file=mutableListOf<ByteArray>()
+        val done=mutableListOf<(Throwable?)->Unit>()
+        var now=0L
+        var room=10
+        val art=NowPlayingArtwork({room},{ids.add(it)},{b,ack->file.add(b);done.add(ack);true},{},{now})
+        fun commands()=file.map{it[1].toInt() and 255}
+    }
+    @Test fun waitsForStartAndPacesChunksByAck(){
+        val p=Peer();val art=ByteArray(30){(it+1).toByte()}
+        p.art.update(art);assertTrue(p.file.isEmpty());p.art.subscription(true)
+        assertArrayEquals(byteArrayOf(128.toByte(),4,0,0,0,0,0,0,0,30,0,2),p.file.single())
+        p.art.reply(129,1);assertEquals(listOf(4),p.commands())
+        p.art.reply(128,1);p.art.reply(128,1);assertEquals(listOf(4,128),p.commands())
+        p.art.reply(128,3);p.done[1](null);assertEquals(2,p.file.size)
+        p.art.reply(128,1);p.done[2](null)
+        assertEquals(listOf(4,128,0,64),p.commands())
+        assertArrayEquals(art,p.file.drop(1).fold(byteArrayOf()){all,b->all+b.copyOfRange(2,b.size)})
+        p.art.reply(128,5);p.done[3](null);p.art.update(art.copyOf())
+        assertFalse(p.art.pending());assertEquals(1,p.ids.size)
+    }
+    @Test fun stopReplacementAndLateRepliesCannotSendTheOldPicture(){
+        val p=Peer();p.art.subscription(true);p.art.update(ByteArray(32){1})
+        p.art.reply(128,1)
+        p.art.update(byteArrayOf(2));p.done[1](null);p.art.reply(128,1)
+        assertEquals(listOf(4,128,2,4),p.commands())
+        p.art.reply(129,1);assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),2),p.file.last())
+        p.art.subscription(false);p.art.reply(129,5);assertFalse(p.art.pending())
+        p.art.subscription(true);assertEquals(listOf(128,129,130),p.ids)
+        p.art.reply(130,6);assertFalse(p.art.pending())
+        p.art.close();p.art.reply(130,1);assertFalse(p.art.pending())
+    }
+    @Test fun noSessionOrNoStartDoesNotRetryOnProgress(){
+        val p=Peer();p.room=0;p.art.subscription(true);p.art.update(byteArrayOf(1));assertTrue(p.file.isEmpty())
+        p.room=100;p.art.subscription(true);p.now=20_000_000_000L
+        p.art.reply(128,1);assertEquals(listOf(4,2),p.commands())
+        p.art.update(byteArrayOf(2));assertEquals(2,p.file.size)
+        p.art.subscription(true);p.art.reply(129,5)
+        assertFalse(p.art.pending());assertEquals(listOf(4,2,4),p.commands())
+    }
+}

@@ -12,8 +12,9 @@ import java.util.concurrent.*
 import java.util.concurrent.atomic.AtomicReference
 
 class RuntimeIapTest {
-    private fun syn()=IapWire.packet(IapWire.Frame(0x80,30,0,0,
-        byteArrayOf(1,5)+IapWire.be16(2048)+IapWire.be16(100)+IapWire.be16(73)+byteArrayOf(1,3,10,0,1)))
+    private fun syn(fileId:Int?=null)=IapWire.packet(IapWire.Frame(0x80,30,0,0,
+        byteArrayOf(1,5)+IapWire.be16(2048)+IapWire.be16(100)+IapWire.be16(73)+byteArrayOf(1,3,10,0,1)+
+            (fileId?.let{byteArrayOf(it.toByte(),1,2)}?:byteArrayOf())))
     @Test(timeout=5000) fun inputBackpressureWrapCopyAndClose(){
         val input=BoundedByteInput(5)
         val first=byteArrayOf(1,2,3,4)
@@ -159,8 +160,8 @@ class RuntimeIapTest {
             publicationOrder.add("identity")
         })
 
-        fun synchronize(){
-            assertTrue(runtime.accept(syn()))
+        fun synchronize(fileId:Int?=null){
+            assertTrue(runtime.accept(syn(fileId)))
             val response=requireNotNull(output.poll(2,TimeUnit.SECONDS)){"SYN/ACK missing"}
             assertEquals(0xc0,response.flags);assertEquals(seq,response.ack)
             hostSeq=response.seq
@@ -169,6 +170,19 @@ class RuntimeIapTest {
             runtime.accept(IapWire.packet(IapWire.Frame(0x40,seq,hostSeq,0,byteArrayOf())))
         }
         fun startReady(){synchronize();assertTrue(logs.joinToString(" | "),ready.await(2,TimeUnit.SECONDS))}
+        fun nextData():IapWire.Frame {
+            while(true){
+                val frame=checkNotNull(output.poll(2,TimeUnit.SECONDS))
+                if(frame.payload.isEmpty())continue
+                hostSeq=frame.seq
+                runtime.accept(IapWire.packet(IapWire.Frame(0x40,seq,hostSeq,0,byteArrayOf())))
+                return frame
+            }
+        }
+        fun file(id:Int,op:Int){
+            seq=(seq+1) and 255
+            runtime.accept(IapWire.packet(IapWire.Frame(0x40,seq,hostSeq,2,byteArrayOf(id.toByte(),op.toByte()))))
+        }
         fun send(id:Int,vararg fields:Pair<Int,ByteArray>){
             seq=(seq+1) and 255
             assertTrue(runtime.accept(IapWire.packet(IapWire.Frame(0x40,seq,hostSeq,10,
@@ -193,6 +207,25 @@ class RuntimeIapTest {
         assertThrows(IllegalStateException::class.java){
             session.handle(IapCommand.Fields(0x1d06,IapFields(listOf(0 to IapWire.cstring("after close")))),
                 session.generation,session.epoch){}
+        }
+    }
+
+    @Test(timeout=9000) fun artworkUsesNegotiatedFileSessionWithoutConsumingControlTraffic(){
+        IdentifiedRuntimePeer().use{p->
+            p.runtime.artwork(byteArrayOf(20,30));p.runtime.artworkSubscription(true)
+            p.synchronize(2);assertTrue(p.ready.await(2,TimeUnit.SECONDS))
+            p.assertNoApplicationReply()
+            p.runtime.artworkSubscription(true)
+            val control=p.nextData();assertEquals(10,control.session);assertEquals(0x5001,IapWire.u16(control.payload,4))
+            val fields=IapWire.parseFieldList(control.payload.copyOfRange(6,control.payload.size))
+            val id=IapWire.parseFieldList(checkNotNull(fields[0]))[26]!!.single().toInt() and 255
+            val setup=p.nextData();assertEquals(2,setup.session);assertEquals(4,setup.payload[1].toInt())
+            p.barrier()
+            p.file(id,1)
+            val picture=p.nextData();assertEquals(2,picture.session)
+            assertArrayEquals(byteArrayOf(id.toByte(),192.toByte(),20,30),picture.payload)
+            p.file(id,5);p.barrier()
+            assertFalse(p.states.contains(RuntimeIapState.DEGRADED))
         }
     }
 

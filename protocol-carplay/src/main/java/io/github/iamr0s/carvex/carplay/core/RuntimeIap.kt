@@ -67,6 +67,18 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         }
     }
     private val link=IapLink(input,output,log,::fail)
+    private fun fileAuthorized()=state==RuntimeIapState.CONTROL_READY&&!closed.get()&&!degraded.get()&&
+        authorizedGeneration==link.generation&&authorizedEpoch==link.linkEpoch&&link.fileSession!=null
+    private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
+        fileAuthorized()&&send(NowPlayingUpdate.ID,listOf(0 to IapWire.fields(listOf(0x1a to byteArrayOf(id.toByte())))))
+    },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log)
+    internal fun artworkSubscription(wanted:Boolean){
+        log("Artwork subscription=$wanted fileSession=${link.fileSession?.id}")
+        link.fileReplies.clear()
+        link.fileReplyGeneration=authorizedGeneration.takeIf{wanted&&fileAuthorized()}
+        artwork.subscription(wanted&&fileAuthorized())
+    }
+    internal fun artwork(bytes:ByteArray?)=artwork.update(bytes)
     @Synchronized private fun transition(next:RuntimeIapState){
         if(closed.get()&&next!=RuntimeIapState.CLOSED)return
         if(degraded.get()&&next!=RuntimeIapState.DEGRADED&&next!=RuntimeIapState.CLOSED)return
@@ -111,7 +123,12 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
                 log("Runtime iAP link synchronized; synchronization alone does not release Bluetooth")
                 while(!closed.get()&&!degraded.get()){
                     if(negotiate!=null)check(link.generation==authorizedGeneration&&link.linkEpoch==authorizedEpoch&&link.negotiatedControlSession!=null)
-                    val command=link.poll()
+                    while(true){
+                        val reply=link.fileReplies.poll()?:break
+                        if(fileAuthorized()&&reply.generation==authorizedGeneration)artwork.reply(reply.id,reply.op)
+                    }
+                    artwork.tick()
+                    val command=link.poll(if(artwork.pending())40 else 500)
                     if(negotiate!=null)check(link.generation==authorizedGeneration&&link.linkEpoch==authorizedEpoch&&link.negotiatedControlSession!=null)
                     if(command!=null){
                         val consumed=identification?.handle(command,link.generation,link.linkEpoch,log)==true
@@ -145,6 +162,7 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         link.close();input.close();worker?.interrupt();transition(RuntimeIapState.CLOSED)
     }
     private fun clearIdentification(){
+        artwork.close()
         val accepted=synchronized(this){
             val current=identification
             identification=null

@@ -95,6 +95,13 @@ class IapLink(input:InputStream, private val output:OutputStream,
     /** Null until the peer has acknowledged this synchronization's initial sequence. */
     @Volatile var negotiatedControlSession:ControlSession?=null
         private set
+    @Volatile internal var fileSession:ControlSession?=null
+        private set
+    internal data class FileReply(val generation:Int,val id:Int,val op:Int)
+    internal val fileReplies=ArrayBlockingQueue<FileReply>(16)
+    @Volatile internal var fileReplyGeneration:Int?=null
+    private fun fileDescriptor(sessions:List<ControlSession>)=sessions.singleOrNull{it.kind==1&&it.version in 1..2}
+    internal fun fileRoom()=if(fileSession==null)0 else maxPayloadBytes()-2
     /** Successful link synchronizations, including the initial one; never reused after a restart. */
     @Volatile var generation:Int=0
         private set
@@ -284,6 +291,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
       synchronized(writeLock){
         cancelPendingSynAck()
         negotiatedControlSession=null
+        fileSession=null;fileReplyGeneration=null;fileReplies.clear()
         negotiatedSynchronizationSchema=null;peerSyn=null;localSynAck=null
         synchronized(ackLock){
             ackTask?.cancel(false);ackTask=null;ackPending=false
@@ -413,7 +421,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
                         ?:IapWire.Frame(0x40,sendSeq,receiveSeq,0,byteArrayOf())
                     sentAck=receiveSeq
                     negotiatedSynchronizationSchema=SynchronizationSchema.LINK_SYNC_V1_RELIABLE
-                    generation++;negotiatedControlSession=session
+                    generation++;fileSession=fileDescriptor(remote.sessions);negotiatedControlSession=session
                     synchronized(ackLock){ackLock.notifyAll()}
                 }
                 log("modes3-B synchronized round=$round control=$control version=$controlVersion next=AUTH")
@@ -780,6 +788,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
                     negotiatedSynchronizationSchema=if(local.maxAcknowledgements==0)
                         SynchronizationSchema.LINK_SYNC_V1_IMMEDIATE_ACK else SynchronizationSchema.LINK_SYNC_V1_RELIABLE
                     generation++
+                    fileSession=fileDescriptor(local.sessions)
                     // Publish the ready marker LAST, after all active fields.
                     negotiatedControlSession=session
                     log("iAP sync classify=final-confirmation peerSeq="+accepted.seq+
@@ -984,7 +993,13 @@ class IapLink(input:InputStream, private val output:OutputStream,
     }
     private fun deliver(f:IapWire.Frame){
         receiveSeq=f.seq
-        if(f.session!=control){log("Unsupported iAP session "+f.session);return}
+        if(f.session!=control){
+            if(f.session==fileSession?.id){
+                if(fileReplyGeneration==generation&&f.payload.size==2)
+                    fileReplies.offer(FileReply(generation,f.payload[0].toInt() and 255,f.payload[1].toInt() and 255))
+            }else log("Unsupported iAP session "+f.session)
+            return
+        }
         // A new link payload can finish a maximum-size CSM and already contain the next one.
         // Bound the accumulated byte window, then use each CSM total to retain its tail separately.
         require(partial.size()+f.payload.size<=65535+localMaxRxFrameBytes-10)
@@ -1028,26 +1043,35 @@ class IapLink(input:InputStream, private val output:OutputStream,
 
     /** Async form for already-framed CSM bytes. */
     fun sendRawAsync(csm:ByteArray,expectedGeneration:Int?=null,
-                     completion:(Throwable?)->Unit = {}):Boolean {
+                     completion:(Throwable?)->Unit = {}):Boolean = enqueue(csm,expectedGeneration,null,completion)
+
+    internal fun sendFile(datagram:ByteArray,expectedGeneration:Int,completion:(Throwable?)->Unit):Boolean {
+        val session=fileSession?:return false
+        if(datagram.size !in 2..maxPayloadBytes())return false
+        return enqueue(datagram,expectedGeneration,session,completion)
+    }
+    private fun enqueue(csm:ByteArray,expectedGeneration:Int?,file:ControlSession?,completion:(Throwable?)->Unit):Boolean {
         if(closed.get()||error!=null)return false
         val copy=csm.copyOf()
         return try {
             asyncSender.execute {
                 var failureCause:Throwable?=null
-                try { sendCsm(copy,expectedGeneration) }
+                try { sendCsm(copy,expectedGeneration,file) }
                 catch(t:Throwable){ failureCause=t }
                 finally { runCatching{completion(failureCause)} }
             }
             true
         } catch(_:RejectedExecutionException) { false }
     }
-    @Synchronized private fun sendCsm(data:ByteArray,expectedGeneration:Int?=null) {
+    @Synchronized private fun sendCsm(data:ByteArray,expectedGeneration:Int?=null,file:ControlSession?=null) {
         val snapshot=synchronized(writeLock){
             check(expectedGeneration==null||expectedGeneration==generation){"iAP control generation changed before send"}
             val session=checkNotNull(negotiatedControlSession){"iAP link has no confirmed control session"}
+            check(file==null||(fileSession==file&&data.size<=maxPayloadBytes()))
             Triple(session,synchronizationEpoch,generation)
         }
         val (session,epoch,controlGeneration)=snapshot
+        val target=file?.id?:session.id
         val chunks=buildList{
             var p=0
             while(p<data.size){
@@ -1066,7 +1090,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
                 if(noRetransmit){
                     while(nextChunk<chunks.size){
                         sendSeq=(sendSeq+1) and 255
-                        pendingWrites+=IapWire.Frame(0x40,sendSeq,receiveSeq,session.id,chunks[nextChunk++])
+                        pendingWrites+=IapWire.Frame(0x40,sendSeq,receiveSeq,target,chunks[nextChunk++])
                     }
                 }else{
                     val capacity=if(modes3Bluetooth)1 else peerWindow.coerceAtLeast(1)
@@ -1086,7 +1110,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
                         slot.attempts++
                         slot.sentAtNanos=now
                         slot.retransmitRequested=false
-                        pendingWrites+=IapWire.Frame(0x40,slot.seq,receiveSeq,session.id,slot.payload)
+                        pendingWrites+=IapWire.Frame(0x40,slot.seq,receiveSeq,target,slot.payload)
                     }
                     pendingSeq=txSlots.keys.firstOrNull()?:-1
                 }
@@ -1110,7 +1134,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
             }
         }
         synchronized(ackLock){pendingSeq=-1}
-        log("iAP TX "+IapWire.u16(data,4).toString(16))
+        if(file==null)log("iAP TX "+IapWire.u16(data,4).toString(16))
     }
     fun await(id:Int,seconds:Long=20):IapFields = synchronized(consumerLock) {
         val cached=synchronized(deferredLock){deferred.firstOrNull{it.id==id&&it.fields!=null}?.also{deferred.remove(it)}}
@@ -1143,6 +1167,7 @@ class IapLink(input:InputStream, private val output:OutputStream,
             cancelPreSynDeadline()
             cancelPendingSynAck()
             negotiatedControlSession=null;negotiatedSynchronizationSchema=null
+            fileSession=null;fileReplies.clear()
         }
         frames.close();runCatching{input.close()};runCatching{output.close()}
         synchronized(ackLock){ackTask?.cancel(false);ackTask=null;ackPending=false;txSlots.clear();pendingSeq=-1;ackLock.notifyAll()}

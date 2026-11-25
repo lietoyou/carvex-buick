@@ -216,6 +216,11 @@ class SessionController(
         val musicLock=Any()
         val latestMusic=AtomicReference<NowPlayingUpdate.Track?>(null)
         val musicAir=AtomicReference<AirSession?>(null)
+        val card=if(modes3B)r.own(MusicCard<CarWithCover>(CoroutineScope(attemptJob+Dispatchers.IO),
+            {it.encode(context)},{track,replace->if(!ended.get())musicAir.get()?.nowPlaying(track,replace)},
+            {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},{BridgeStore.log(id,it)},
+            {it.bitmap!=null||it.data!=null})) else null
+        var lastCoverKind:String?=null
         val guidance=if(castViewport!=null)HostGuidance() else null
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
             if(!ended.get())latestMusic.get()?.let{musicAir.get()?.nowPlaying(it,replaceMedia=replaceMedia)}
@@ -273,7 +278,7 @@ class SessionController(
             }}
             override fun music(info:HostMusic?){
                 if(ended.get())return
-                if(info==null){BridgeStore.log(id,"Host reported no current music item");return}
+                if(info==null){card?.noItem();BridgeStore.log(id,"Host reported no current music item");return}
                 BridgeStore.log(id,"${"Host music source="}${info.source}${" song="}${info.song}${" artist="}${info.artist}${" duration="}${info.duration}${" playlistSize="}${info.playlistSize}${" index="}${info.index}")
                 BridgeStore.update(id){it.copy(hostMusic=BridgeStore.redact(
                     listOfNotNull(info.song,info.artist).filter{it.isNotBlank()}.joinToString(" - ").ifBlank{"(未命名)"}))}
@@ -285,6 +290,7 @@ class SessionController(
                     title=NowPlayingUpdate.textOrNull(info.song),artist=NowPlayingUpdate.textOrNull(info.artist),
                     durationMs=info.duration.takeIf{it in 1..0xffffffffL},
                     queueIndex=info.index.toLong().takeIf{it>=0},queueCount=info.playlistSize.toLong().takeIf{it>0})
+                if(card!=null){card.update(track);return}
                 latestMusic.set(track)
                 scope.launch(Dispatchers.IO){
                     runCatching{deliverMusic()}
@@ -295,6 +301,7 @@ class SessionController(
                 if(ended.get())return
                 BridgeStore.update(id){it.copy(hostMusicProgress=progress)}
                 if(progress in 0..0xffffffffL){
+                    if(card!=null){card.update(NowPlayingUpdate.Track(elapsedMs=progress));return}
                     val old=latestMusic.get()?:NowPlayingUpdate.Track()
                     latestMusic.set(old.copy(elapsedMs=progress))
                     scope.launch(Dispatchers.IO){runCatching{deliverMusic()}.onFailure{
@@ -309,6 +316,16 @@ class SessionController(
                 BridgeStore.log(id,"Host action "+action+" extras="+intent.extras?.keySet()?.sorted()?.joinToString(","))
                 if(action=="carlife_vehicle_music_info"){
                     val parsed=CarLifeMusicIntent.parse(intent)
+                    if(card!=null){
+                        if(parsed!=null){
+                            val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
+                            val kind=when{cover?.bitmap!=null->"bitmap";cover?.data!=null->"bytes";cover?.uri!=null->cover.uri.scheme
+                                else->"none or unsupported"}
+                            if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
+                            card.update(parsed,cover,intent.hasExtra("cover")||intent.hasExtra("coverUrl"))
+                        }
+                        return
+                    }
                     if(parsed!=null){
                         latestMusic.set(parsed)
                         BridgeStore.log(id,"CarLife music Intent normalized for 5001: title="+
@@ -321,8 +338,6 @@ class SessionController(
                             BridgeStore.log(id,"CarLife music Intent send failed: "+it.javaClass.simpleName)
                         }}
                     }else BridgeStore.log(id,"CarLife music Intent had no recognized metadata fields")
-                    if(CarLifeMusicIntent.hasArtwork(intent))
-                        BridgeStore.log(id,"CarLife music artwork observed; 5001 artwork file transfer remains unimplemented")
                     return
                 }
                 when(action){
@@ -759,7 +774,7 @@ class SessionController(
                     air::navigationRouteUpdate,air::navigationManeuverUpdate)
                 guidance.active
             }
-            deliverMusic()
+            if(card!=null)card.replay() else deliverMusic()
             air.screenOwnership={phone->synchronized(touchLock){
                 if(ended.get()||touchClosed)return@synchronized false
                 if(!phone&&pressed){
