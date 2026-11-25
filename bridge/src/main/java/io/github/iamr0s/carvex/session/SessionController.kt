@@ -148,6 +148,7 @@ class SessionController(
         /** Siri/语音开始时按需建立 type100/speechRecognition（含麦克风输入）；固件没有启动预建。 */
         val startSpeech=AtomicReference<(() -> Boolean)?>(null)
         val observedAudio=ConcurrentHashMap.newKeySet<String>()
+        val nonzeroMusicSeen=AtomicBoolean(false)
         val audio=r.own(HostAudioBridge(log={BridgeStore.log(id,it)}));audioBridge=audio
         val audioDemand=r.own(AudioDemandGate())
         val mediaPlayback=MediaPlaybackToggle()
@@ -242,12 +243,16 @@ class SessionController(
             override fun pcm(data:ByteArray,category:Int,rate:Int,channels:Int,encoding:Int){
                 if(ended.get())return
                 audioBytes.addAndGet(data.size.toLong())
-                audioProbeSamples.trySend(AudioProbeSample(category,rate,channels,data.size,data.any{it!=0.toByte()}))
+                val nonzero=data.any{it!=0.toByte()}
+                audioProbeSamples.trySend(AudioProbeSample(category,rate,channels,data.size,nonzero))
                 val pcmFormat=PcmFormat(rate,channels,encoding)
+                if(category==1 && encoding==2 && pcmFormat.accepts(data.size) && nonzero && nonzeroMusicSeen.compareAndSet(false,true)){
+                    BridgeStore.log(id,"Music host PCM first nonzero block source=$rate/$channels bytes=${data.size}; before conversion")
+                }
                 val entries=receiverAudio.get()
                 if(observedAudio.add("$category/$rate/$channels/$encoding")){
                     BridgeStore.log(id,"Audio host callback category=$category phase=first-format monoNs="+System.nanoTime()+
-                        " bytes="+data.size+" source=$rate/$channels; before setup or queue admission")
+                        " bytes="+data.size+" source=$rate/$channels nonzero=$nonzero; before setup or queue admission")
                     val matches=AudioCapabilities.playback(entries,pcmFormat)
                     BridgeStore.log(id,"${"Audio category="}${category}${" PCM "}${rate}${" Hz channels="}${channels}${" playback matches="}"+matches.size+"; stream purpose and RTP profile still require verification")
                 }

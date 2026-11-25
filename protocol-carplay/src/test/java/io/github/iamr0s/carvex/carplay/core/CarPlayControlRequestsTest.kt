@@ -84,8 +84,14 @@ class CarPlayControlRequestsTest {
 
     @Test fun matchingHeartbeatRepliesKeepTheConnectionUsableAndCancellationIsLocal()=runBlocking {
         Peer().use{peer->
-            val loop=launch(Dispatchers.IO){CarPlayControlRequests.keepAlive(peer.client,20)}
-            repeat(3){peer.reply(peer.next())}
+            val observed=LinkedBlockingQueue<ByteArray>()
+            val loop=launch(Dispatchers.IO){CarPlayControlRequests.keepAlive(peer.client,20){observed.add(it)}}
+            for(body in listOf(byteArrayOf(),byteArrayOf(1,2),Plist.encode(mapOf("streams" to emptyList<Any>())))){
+                val request=peer.next()
+                assertTrue(request.body.isEmpty())
+                peer.receive("RTSP/1.0 200 OK",mapOf("CSeq" to request.headers.getValue("cseq")),body)
+                assertArrayEquals(body,observed.poll(3,TimeUnit.SECONDS))
+            }
             val pending=peer.next()
             assertEquals("POST /feedback RTSP/1.0",pending.first)
             loop.cancelAndJoin()

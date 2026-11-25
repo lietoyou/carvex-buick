@@ -16,25 +16,26 @@ internal object CarPlayControlRequests {
         if(reply.status !in 200..299)throw RtspClient.StatusException(reply.status,"POST","/command")
     }
 
-    fun feedback(client:RtspClient){
+    fun feedback(client:RtspClient):ByteArray {
         val reply=client.request("POST","/feedback")
         if(reply.status !in 200..299){
             val failure=RtspClient.StatusException(reply.status,"POST","/feedback")
             client.invalidate(failure)
             throw failure
         }
+        return reply.body
     }
 
     /** One heartbeat in flight. Wait off the reader/event workers; skip missed
      * timer ticks instead of accumulating requests behind a slow receiver. */
-    suspend fun keepAlive(client:RtspClient,periodMs:Long=2_017,afterFeedback:()->Unit={}){
+    suspend fun keepAlive(client:RtspClient,periodMs:Long=2_017,afterFeedback:(ByteArray)->Unit={}){
         require(periodMs>0)
         val period=periodMs*1_000_000L
         var due=System.nanoTime()+period
         while(currentCoroutineContext().isActive){
             val waitNs=due-System.nanoTime()
             if(waitNs>0)delay((waitNs+999_999)/1_000_000)
-            runInterruptible(Dispatchers.IO){feedback(client);afterFeedback()}
+            runInterruptible(Dispatchers.IO){afterFeedback(feedback(client))}
             due+=period
             val now=System.nanoTime()
             if(due<=now)due+=((now-due)/period+1)*period

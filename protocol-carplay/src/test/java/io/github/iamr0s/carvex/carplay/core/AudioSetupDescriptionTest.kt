@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class AudioSetupDescriptionTest {
+    @Test fun onlySelectedMainHighAac48StereoUsesTheObservedJitterBuffer(){
+        val plan=CarPlayAudioPlan
+        val high=CarPlayAudioPlan.MusicChannel.MAIN_HIGH
+        val aac=plan.formats.single{it.bit==0x800000L}
+        fun stream(route:CarPlayAudioPlan.Route,format:CarPlayAudioPlan.Format,channel:CarPlayAudioPlan.MusicChannel?):Map<*,*> {
+            val fields=AudioSetupDescription.playback(route,format,7,5001,musicChannel=channel)
+            return (Plist.dictionary(Plist.encode(mapOf("streams" to listOf(fields))))["streams"] as List<*>).single() as Map<*,*>
+        }
+        val baseline=stream(plan.media,aac,null)
+        assertEquals(100L,baseline["audioLatencyMs"])
+        assertEquals(baseline+mapOf("audioLatencyMs" to 1000L),stream(plan.media,aac,high))
+        for(route in plan.routes-plan.media)assertEquals(100L,stream(route,aac,high)["audioLatencyMs"])
+        for(bit in listOf(0x400000L,0x2000000L))assertEquals(100L,
+            stream(plan.media,plan.formats.single{it.bit==bit},high)["audioLatencyMs"])
+    }
     @Test fun pcmFormatAdvertisesTheFiveMillisecondRtpPacketSize(){
         val pcm=CarPlayAudioPlan.formats.single{it.bit==0x40L}
         val fields=AudioSetupDescription.playback(CarPlayAudioPlan.assistant,pcm,7,5001)

@@ -129,6 +129,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val rejectedPromptRoutes=java.util.concurrent.ConcurrentHashMap.newKeySet<CarPlayAudioPlan.Route>()
     /** 每条流响应里的 streamID，仅用于诊断；固件音频关闭路径不把它写入 TEARDOWN。 */
     private val audioStreamIds=java.util.concurrent.ConcurrentHashMap<String,Long>()
+    private val musicFeedback=java.util.concurrent.atomic.AtomicReference<MusicReceiverFeedback?>()
     private fun audioKey(type:Int,purpose:String)="$type/$purpose"
     private val runtimeOutput=Channel<ByteArray>(64)
     /** type=130 专用流；建立后手机→车机的 iAP2 字节改走这条 TCP（第 13 章 §2.6b）。 */
@@ -782,7 +783,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         // A control deadline invalidates/aborts the old client before session cleanup,
         // so teardown cannot spend another timeout writing to an already dead socket.
         scope.launch{try{
-            CarPlayControlRequests.keepAlive(c){
+            CarPlayControlRequests.keepAlive(c){body->
+                musicFeedback.get()?.observe(body)?.let(log)
                 val active=navigationFeedback?.invoke()?:return@keepAlive
                 val change=synchronized(commandLock){
                     if(screenModes.navigationActive==active)null else{
@@ -1043,7 +1045,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         val owned=java.util.concurrent.atomic.AtomicBoolean(false)
         val released=java.util.concurrent.atomic.AtomicBoolean(false)
         val transportRef=java.util.concurrent.atomic.AtomicReference<NegotiatedAudioTransport?>()
+        val receiverFeedback=if(route==CarPlayAudioPlan.media)MusicReceiverFeedback(id) else null
         suspend fun finishClose(needsTeardown:Boolean){
+            if(receiverFeedback!=null)musicFeedback.compareAndSet(receiverFeedback,null)
             // A cancelled SETUP must still return its main-audio reservation and finish
             // the closing barrier. RTSP retains its own bounded response timeout.
             withContext(NonCancellable){
@@ -1099,7 +1103,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             // Writers receive only the validated result, never a second local override.
             val offeredRed=AudioRedundancyPolicy.offerFor(route)
             val description=AudioSetupDescription.playback(route,candidate,id,rtcp.localPort,
-                inputPort=udp.localPort.takeIf{duplex},offerRedundancy=offeredRed)
+                inputPort=udp.localPort.takeIf{duplex},offerRedundancy=offeredRed,musicChannel=musicChannel)
             log("Audio latency category="+category+" requestedMs="+description["audioLatencyMs"]+
                 " receiver="+AudioLatencyCapabilities.summary(receiverAudioLatencies,route.type,route.purpose)+
                 "; declared values, not measured speaker delay")
@@ -1128,6 +1132,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             require(port in 1..65535)
             require(stream["streamConnectionID"]==null||(stream["streamConnectionID"] as? Number)?.toLong()==id){"Audio stream identity mismatch"}
             stream["audioType"]?.let{require(it==route.purpose){"Audio purpose mismatch"}}
+            if(receiverFeedback!=null)musicFeedback.set(receiverFeedback)
             (stream["streamID"] as? Number)?.toLong()?.let{audioStreamIds[streamKey]=it
                 log("Audio streamID category="+category+" type="+route.type+"/"+route.purpose+" id="+it)}
             microphone?.updateControlPort((stream["controlPort"] as? Number)?.toInt()?.takeIf{it in 1..65535})
