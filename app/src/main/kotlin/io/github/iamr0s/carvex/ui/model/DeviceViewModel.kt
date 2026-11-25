@@ -7,6 +7,7 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.ShizukuBluetoothMac
+import io.github.iamr0s.carvex.bluetooth.VehicleConsent
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.Stage
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
@@ -134,9 +135,10 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Start the real foreground service and let BridgeStore drive the resulting state. */
-    fun connect(deviceId: Int, method: Method) {
+    fun connect(deviceId: Int, method: Method, consent: suspend (String) -> VehicleConsent) {
         val current = _state.value
-        if (current.link is Link.Connecting) return
+        if (current.link is Link.Connecting || connectJob?.isActive == true) return
+        if (current.link is Link.Connected && current.link.deviceId == deviceId && current.link.method == method) return
         if (method !in RealDeviceTransport.supportedMethods) {
             say(appContext.getString(R.string.method_not_supported, appContext.getString(method.labelRes)))
             return
@@ -169,7 +171,8 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // The UI keeps the legacy Method key for preference migration, but the
                 // transport boundary receives the protocol/carrier pair.
-                when (transport.connect(device, method.mode)) {
+                when (transport.connect(device, method.mode, consent)) {
+                    ConnectionEntry.CANCELED -> applySessionState(BridgeStore.state.value)
                     ConnectionEntry.SERVICE_STARTED -> appendLog(group, "INFO" to "real session requested target=${device.address}")
                     ConnectionEntry.HOST_UI_OPENED -> {
                         appendLog(group, "INFO" to "Opened CarWith; only its native service entry starts the transport")

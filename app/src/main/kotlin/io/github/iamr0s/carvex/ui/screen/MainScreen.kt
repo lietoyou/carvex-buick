@@ -1,6 +1,8 @@
 package io.github.iamr0s.carvex.ui.screen
 
 import androidx.activity.compose.PredictiveBackHandler
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.Animatable
@@ -57,6 +59,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.iamr0s.carvex.R
+import io.github.iamr0s.carvex.ui.activity.requestVehicleAssociation
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.ui.component.MethodChooser
 import io.github.iamr0s.carvex.ui.model.DeviceViewModel
@@ -104,6 +107,7 @@ private data class Chooser(val deviceId: Int, val change: Boolean)
  */
 @Composable
 fun MainScreen(vm: DeviceViewModel) {
+    val activity = LocalActivity.current as? ComponentActivity
     val state by vm.state.collectAsStateWithLifecycle()
     val wide = LocalConfiguration.current.screenWidthDp >= 720
     var dest by rememberSaveable { mutableStateOf(Dest.Devices) }
@@ -324,7 +328,10 @@ fun MainScreen(vm: DeviceViewModel) {
                     change = c.change,
                     allowed = state.settings.methods.intersect(RealDeviceTransport.supportedMethods),
                     wide = wide,
-                    onPick = { method -> chooser = null; vm.connect(c.deviceId, method) },
+                    onPick = { method ->
+                        chooser = null
+                        vm.connect(c.deviceId, method) { address -> requestVehicleAssociation(activity, address) }
+                    },
                     onDismiss = { chooser = null },
                 )
             }
