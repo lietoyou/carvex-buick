@@ -17,6 +17,7 @@ package io.github.iamr0s.carvex.sessioncore
  */
 class MainAudioOwnership(private val log:(String)->Unit,private val announceHold:suspend (Boolean)->Boolean) {
     enum class State { UNKNOWN,OURS,THEIRS }
+    class ReceiverHeld:IllegalStateException("Main audio is owned by the receiver; new main SETUP suppressed")
     private var state=State.UNKNOWN
     private var announced=false
 
@@ -60,7 +61,7 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
     suspend fun takeOwn(){
         when(synchronized(this){state}){
-            State.THEIRS->throw IllegalStateException("Main audio is owned by the receiver; new main SETUP suppressed")
+            State.THEIRS->{log("MainAudio SETUP deferred: receiver holds main audio");throw ReceiverHeld()}
             State.OURS->if(synchronized(this){announced})return
             State.UNKNOWN->Unit
         }

@@ -84,6 +84,17 @@ class BoxProjectionTest {
         h.hud(1,false,8,23,"B");flush()
         assertEquals(3,maneuvers)
     }
+    @Test fun hudWakesWithoutFeedbackAndDistanceAloneRefreshesBothComponents(){
+        var wakes=0
+        val h=HostGuidance{wakes++};val ids=listOf(1,2)
+        val routes=mutableListOf<Int>();val turns=mutableListOf<Int>()
+        fun flush()=h.flush(ids,{routes+=java.nio.ByteBuffer.wrap(it.toMap().getValue(10)).int;true},
+            {turns+=java.nio.ByteBuffer.wrap(it.toMap().getValue(5)).int;true})
+        h.hud(1,false,100,3,"A");assertEquals(1,wakes);flush()
+        h.hud(2,false,80,3,"A");assertEquals(2,wakes);flush()
+        h.hud(2,false,80,3,"A");h.hud(2,true,60,3,"A");assertEquals(2,wakes);flush()
+        assertEquals(listOf(100,100,80,80),routes);assertEquals(routes,turns)
+    }
     @Test fun endsAnAcceptedRouteEvenWhenManeuverWasRejected(){
         val guidance=HostGuidance()
         val ids=listOf(7)

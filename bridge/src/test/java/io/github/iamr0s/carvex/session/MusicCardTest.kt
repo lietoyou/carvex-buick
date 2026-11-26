@@ -13,17 +13,41 @@ class MusicCardTest {
         val images=LinkedBlockingQueue<Int>();val text=mutableListOf<Pair<String?,Boolean>>()
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
             {t,r->text.add(t.title to r)},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
-            card.update(Track(title="Song A - Singer",artist="Song A-Singer",durationMs=12000),1,true)
+            card.update(Track(title="Song A - Singer",artist="Song A-Singer",durationMs=12000),1,true,presentation=true)
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
-            card.update(Track(title="line one",artist="Song A-Singer",durationMs=12000),null,true)
-            card.update(Track(title="line two",artist="Song A-Singer"),null,false)
+            card.update(Track(title="line one",artist="Song A-Singer",durationMs=12000),null,true,presentation=true)
+            card.update(Track(title="line two",artist="Song A-Singer"),null,false,presentation=true)
             assertEquals("line two" to false,text.last());assertTrue(images.isEmpty())
-            card.update(Track(title="line two",artist="Song B-Singer",durationMs=12000),null,true)
+            card.update(Track(title="line two",artist="Song B-Singer",durationMs=12000),null,true,presentation=true)
             assertEquals("line two" to true,text.last());assertEquals(-1,images.poll())
-            card.update(Track(title="Song B - Singer",artist="Song B-Singer"),2,true)
+            card.update(Track(title="Song B - Singer",artist="Song B-Singer"),2,true,presentation=true)
             assertEquals(2,images.poll(2,TimeUnit.SECONDS))
-            card.update(Track(title="another line",artist="Song B-Singer"),3,true)
+            card.update(Track(title="another line",artist="Song B-Singer"),3,true,presentation=true)
             assertEquals(3,images.poll(2,TimeUnit.SECONDS))
+        }
+    }
+    @Test(timeout=6000) fun joiningMidLyricsDoesNotReofferIdenticalJpegsOrDropText(){
+        val images=LinkedBlockingQueue<Int>();val text=mutableListOf<Pair<String?,Boolean>>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(if(it==99) 2 else 1)},
+            {t,r->text.add(t.title to r)},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
+            fun line(n:Int,art:Int?)=card.update(Track(title="line$n",artist="credit",durationMs=238520),
+                art,true,presentation=true)
+            line(0,1);assertEquals(1,images.poll(2,TimeUnit.SECONDS))
+            repeat(17){line(it+1,it+2)};line(18,null);line(19,99)
+            assertEquals(2,images.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
+            assertEquals((0..19).map{"line$it" to false},text)
+        }
+    }
+    @Test(timeout=6000) fun aNewAlbumRejectsItsStaleBitmapButTheNewAddressCanConfirmSharedArt(){
+        val images=LinkedBlockingQueue<Int>();val decoded=LinkedBlockingQueue<Int>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{decoded.add(it);if(it<0)null else byteArrayOf(it.toByte())},
+            {_,_->},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
+            card.update(Track(title="A",album="one"),1,true,presentation=true)
+            assertEquals(1,images.poll(2,TimeUnit.SECONDS));assertEquals(1,decoded.poll())
+            card.update(Track(title="B",album="two"),-1,true,presentation=true,imageKey="b",fallback=1)
+            assertEquals(-1,images.poll());assertEquals(-1,decoded.poll(2,TimeUnit.SECONDS));assertEquals(1,decoded.poll(2,TimeUnit.SECONDS))
+            card.update(Track(title="B",album="two"),1,true,presentation=true,imageKey="b")
+            assertEquals(1,images.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
         }
     }
     @Test(timeout=6000) fun aHyphenInOrdinaryArtistIsNotALyricIdentity(){
@@ -47,6 +71,20 @@ class MusicCardTest {
             card.update(Track(title="C"),3,true);assertEquals(3,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="C"),3,true);card.replay();assertEquals(3,images.poll())
             assertTrue(images.isEmpty());assertEquals("C",titles.last())
+        }
+    }
+    @Test(timeout=6000) fun lateBitmapCannotReplaceVerifiedArtAndRapidReturnToAUsesAFreshTicket(){
+        val started=CountDownLatch(1);val release=CountDownLatch(1)
+        val images=LinkedBlockingQueue<Int>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{
+            if(it==2){started.countDown();release.await(2,TimeUnit.SECONDS)}
+            byteArrayOf(it.toByte())
+        },{_,_->},{it?.let{b->images.add(b.single().toInt())}},{}).use{card->
+            card.update(Track(title="A"),1,true,imageKey="a");assertEquals(1,images.poll(2,TimeUnit.SECONDS))
+            card.update(Track(title="A"),7,true)
+            card.update(Track(title="B"),2,true,imageKey="b");assertTrue(started.await(2,TimeUnit.SECONDS))
+            card.update(Track(title="A"),1,true,imageKey="a");release.countDown()
+            assertEquals(1,images.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
         }
     }
     @Test fun boundedSourcesAndRestrictedNetworkFallback(){

@@ -151,6 +151,8 @@ class SessionController(
         val startSpeech=AtomicReference<(() -> Boolean)?>(null)
         val observedAudio=ConcurrentHashMap.newKeySet<String>()
         val nonzeroMusicSeen=AtomicBoolean(false)
+        val mediaBlocks=AtomicLong()
+        val mediaNonzero=AtomicLong()
         val audio=r.own(HostAudioBridge(log={BridgeStore.log(id,it)}));audioBridge=audio
         val follower=if(modes3B)r.own(HostAudioFollower(audio::receive)) else null
         val onDemandMic=AtomicBoolean(false)
@@ -167,6 +169,7 @@ class SessionController(
         val queueMs=AtomicLong();val writeMs=AtomicLong();val idr=AtomicLong()
         val idleRepeats=AtomicLong();val idleRepeatFailures=AtomicLong()
         var measuredAt=System.nanoTime();var measuredFrames=0L;var measuredBytes=0L;var measuredEncoded=0L
+        var audioMeasuredAt=measuredAt
         val metrics=timer.scheduleAtFixedRate({
             val now=System.nanoTime();val f=frames.get();val b=bytes.get();val e=encoded.get()
             val seconds=(now-measuredAt)/1_000_000_000.0
@@ -174,6 +177,11 @@ class SessionController(
             val encoder=video.get()
             val canvases=encoder?.sampleFrames(now,e)
             val lanes=audio.outputEncodings()
+            if(follower!=null && !ended.get() && now-audioMeasuredAt>=5_000_000_000L){
+                audioMeasuredAt=now
+                BridgeStore.log(id,"Media window hostBlocks=${mediaBlocks.get()} nonzeroBlocks=${mediaNonzero.get()}"+
+                    " attached=${1 in lanes} owner=${activeAir?.mainAudioOwner()} (session totals; not speaker output)")
+            }
             if(!ended.get()&&seconds>0)BridgeStore.update(id){it.copy(frames=f,bytes=b,inputs=inputs.get(),audioBytes=audioBytes.get(),audioPackets=sound.received,audioUnsentPackets=sound.dropped,audioForwardedBytes=sound.forwardedBytes,microphoneBytes=sound.microphoneBytes,
                 sentFps=(f-measuredFrames)/seconds,sentMbps=(b-measuredBytes)*8/seconds/1_000_000,
                 encodedFps=(e-measuredEncoded)/seconds,droppedFrames=dropped.get(),queueMs=queueMs.getAndSet(0),writeMs=writeMs.getAndSet(0),idrRequests=idr.get(),
@@ -222,7 +230,7 @@ class SessionController(
             {it.encode(context)},{track,replace->if(!ended.get())musicAir.get()?.nowPlaying(track,replace)},
             {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},{BridgeStore.log(id,it)})) else null
         var lastCoverKind:String?=null
-        val guidance=if(castViewport!=null)HostGuidance() else null
+        val guidance=if(castViewport!=null)HostGuidance{musicAir.get()?.navigationChanged()} else null
         val guidanceSource=routeSource?.let{open->r.own(GuidanceSource{receive->open(receive){BridgeStore.log(id,it)}})}
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
             if(!ended.get())latestMusic.get()?.let{musicAir.get()?.nowPlaying(it,replaceMedia=replaceMedia)}
@@ -248,6 +256,7 @@ class SessionController(
                 if(ended.get())return
                 audioBytes.addAndGet(data.size.toLong())
                 val nonzero=data.any{it!=0.toByte()}
+                if(category==1){mediaBlocks.incrementAndGet();if(nonzero)mediaNonzero.incrementAndGet()}
                 audioProbeSamples.trySend(AudioProbeSample(category,rate,channels,data.size,nonzero))
                 val pcmFormat=PcmFormat(rate,channels,encoding)
                 if(category==1 && encoding==2 && pcmFormat.accepts(data.size) && nonzero && nonzeroMusicSeen.compareAndSet(false,true)){
@@ -315,7 +324,12 @@ class SessionController(
                             val kind=when{cover?.bitmap!=null->"bitmap";cover?.data!=null->"bytes";cover?.uri!=null->cover.uri.scheme
                                 else->"none or unsupported"}
                             if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
-                            card.update(parsed,cover,intent.hasExtra("cover")||intent.hasExtra("coverUrl"))
+                            // The cover URL comes from the current MusicInfo; the Bitmap can still be
+                            // CarWith's cached image. Read a validated URI once per item, off Binder.
+                            val primary=if(cover?.uri!=null)cover.copy(bitmap=null,generation=0,data=null) else cover
+                            val fallback=cover?.takeIf{it.uri!=null&&(it.bitmap!=null||it.data!=null)}?.copy(uri=null)
+                            card.update(parsed,primary,intent.hasExtra("cover")||intent.hasExtra("coverUrl"),
+                                presentation=true,imageKey=cover?.uri?.toString(),fallback=fallback)
                         }
                         return
                     }
@@ -765,6 +779,7 @@ class SessionController(
             // AirSession, or prevents its preparation after an earlier null snapshot.
             if(disconnecting)throw CancellationException("User disconnect before AirPlay preparation")
             musicAir.set(air)
+            if(follower!=null)air.mainAudioReturned=follower::mainAudioReturned
             air.requestViewAreas=requestedViewport!=null
             if(guidance!=null)air.navigationFeedback={
                 guidance.setEnabled(navigationCardEnabled())

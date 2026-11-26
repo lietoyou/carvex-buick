@@ -3,8 +3,8 @@ package io.github.iamr0s.carvex.session
 import io.github.iamr0s.carvex.carplay.core.NavigationGuidance as Nav
 import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate
 
-/** One host session. Binder only updates a snapshot; wire writes run on the feedback worker. */
-internal class HostGuidance {
+/** Binder only publishes snapshots. One session worker serializes all wire writes. */
+internal class HostGuidance(private val changed:()->Unit={}) {
     private data class Fix(val next:Int?,val turn:Int,val road:String?)
     private data class Snapshot(val fix:Fix?,val generation:Long,val totals:RouteTotals?=null,val enabled:Boolean=true)
     @Volatile private var snapshot=Snapshot(null,0)
@@ -27,25 +27,27 @@ internal class HostGuidance {
             snapshot=old.copy(fix=Fix(next.takeIf{it>=0},turn,
                 NowPlayingUpdate.textOrNull(road?.substringBefore('\u0000')?.trim()?.take(128))))
         }
+        if(snapshot!=old)changed()
     }
 
     @Synchronized fun setEnabled(value:Boolean){
         if(snapshot.enabled!=value)snapshot=snapshot.copy(enabled=value,generation=snapshot.generation+1,totals=null)
     }
     @Synchronized fun totals(generation:Long,value:RouteTotals){
-        if(sourceGeneration==generation)snapshot=snapshot.copy(totals=value)
+        if(sourceGeneration==generation && snapshot.totals!=value){snapshot=snapshot.copy(totals=value);changed()}
     }
 
     fun flush(ids:List<Int>?,route:(List<Pair<Int,ByteArray>>)->Boolean,maneuver:(List<Pair<Int,ByteArray>>)->Boolean,mask:Int=0):Boolean {
         if(subscription!==ids){routes.clear();maneuvers.clear();subscription=ids}
         val current=snapshot
         val fix=current.fix.takeIf{current.enabled}
-        // End the previous route even if stop and start both arrived between feedback ticks.
+        // Even coalesced stop/start must retire the old route before publishing its replacement.
         val retiring=routes.filterValues{it.generation!=current.generation}.keys.toList()
         if(retiring.isNotEmpty()){
             for(id in retiring)if(route(Nav.route(Nav.RouteUpdate(listOf(id),state=0,beingShown=false)))){
                 routes.remove(id);maneuvers.remove(id)
             }
+            if(fix!=null && retiring.none{it in routes})changed()
             return false
         }
         if(ids==null || fix==null)return fix!=null
@@ -62,7 +64,7 @@ internal class HostGuidance {
                 routes[id]=current
             }
             val old=maneuvers[id]
-            if(old?.fix?.turn!=fix.turn || old.generation!=current.generation || old.fix.road!=fix.road){
+            if(old?.fix!=fix || old.generation!=current.generation){
                 if(maneuver(Nav.maneuver(Nav.ManeuverUpdate(component,index=1,
                         type=turnType(fix.turn),afterRoad=fix.road,distance=fix.next?.toLong()))))maneuvers[id]=current
             }

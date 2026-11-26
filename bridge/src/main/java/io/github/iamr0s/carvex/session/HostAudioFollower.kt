@@ -2,6 +2,7 @@ package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.pcm.PcmFormat
 import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan
+import io.github.iamr0s.carvex.sessioncore.MainAudioOwnership
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
@@ -18,6 +19,7 @@ internal class HostAudioFollower(
         val changes=Channel<Unit>(Channel.CONFLATED)
         var wanted:Request?=null
         var installed:Request?=null
+        var awaitingOwner:Request?=null
         var pending:Block?=null
     }
     companion object {
@@ -30,6 +32,16 @@ internal class HostAudioFollower(
     private var microphone=false
     private var closed=false
     private var started=false
+    private var ownerReturns=0L
+
+    @Synchronized fun mainAudioReturned(){
+        if(closed)return
+        ownerReturns++
+        for(slot in slots.values)if(slot.awaitingOwner!=null && slot.awaitingOwner===slot.wanted){
+            slot.awaitingOwner=null
+            slot.changes.trySend(Unit)
+        }
+    }
 
     private fun wanted(category:Int)=reported[category] || category==3 && microphone
     private fun update(category:Int){
@@ -40,6 +52,7 @@ internal class HostAudioFollower(
         val next=previous?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
         if(previous==next)return
         slot.wanted=next?.let(::Request)
+        slot.awaitingOwner=null
         slot.pending=null
         slot.changes.trySend(Unit)
     }
@@ -79,7 +92,7 @@ internal class HostAudioFollower(
             var stream:T?=null
             try{
                 for(signal in slot.changes){
-                    if(synchronized(this@HostAudioFollower){attempted===slot.wanted})continue
+                    if(synchronized(this@HostAudioFollower){attempted===slot.wanted || slot.awaitingOwner!=null})continue
                     val old=stream
                     if(old!=null){
                         stream=null
@@ -93,6 +106,7 @@ internal class HostAudioFollower(
                     }
                     attempted=target
                     if(target==null)continue
+                    val beforeOpen=synchronized(this@HostAudioFollower){ownerReturns}
                     try{
                         val current={synchronized(this@HostAudioFollower){!closed && slot.wanted===target}}
                         val new=open(target.category,requireNotNull(format),current)
@@ -109,6 +123,15 @@ internal class HostAudioFollower(
                             }
                         }
                     }catch(t:CancellationException){throw t}
+                    catch(t:MainAudioOwnership.ReceiverHeld){
+                        // No wire SETUP was sent. Wake only for a real return, even if it raced open().
+                        synchronized(this@HostAudioFollower){
+                            if(!closed && slot.wanted===target){
+                                attempted=null
+                                if(beforeOpen!=ownerReturns)slot.changes.trySend(Unit) else slot.awaitingOwner=target
+                            }
+                        }
+                    }
                     catch(t:Exception){
                         if(synchronized(this@HostAudioFollower){slot.wanted===target})onError(target.category,t)
                         val failed=stream

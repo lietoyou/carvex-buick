@@ -46,7 +46,8 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     private val stateChanged:(RuntimeIapState)->Unit,
     private val message:(IapCommand)->Unit={log("Unsupported runtime iAP command "+it.id.toString(16))},
     private val negotiate:((IapLink)->AcceptedIdentification)?=null,
-    private val identificationAccepted:(AcceptedIdentification)->Unit={}):AutoCloseable {
+    private val identificationAccepted:(AcceptedIdentification)->Unit={},
+    private val navigationChanged:()->Unit={}):AutoCloseable {
     private val input=BoundedByteInput()
     private val closed=AtomicBoolean(false)
     private val degraded=AtomicBoolean(false)
@@ -138,7 +139,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
                     val command=link.poll(if(artwork.pending())40 else 500)
                     if(negotiate!=null)check(link.generation==authorizedGeneration&&link.linkEpoch==authorizedEpoch&&link.negotiatedControlSession!=null)
                     if(command!=null){
+                        val before=navigation
                         val consumed=identification?.handle(command,link.generation,link.linkEpoch,log)==true
+                        if(navigation!==before)navigationChanged()
                         if(!consumed&&!closed.get()&&!degraded.get())message(command)
                     }
                 }

@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.pcm.PcmFormat
+import io.github.iamr0s.carvex.sessioncore.MainAudioOwnership
 import java.io.IOException
 import kotlinx.coroutines.*
 import org.junit.Assert.*
@@ -70,12 +71,26 @@ class HostAudioFollowerTest {
 
     @Test fun rejectedSetupIsNotRetriedByPcmOrDuplicateStart()=run {
         setup={throw IOException("SETUP 400")}
-        start();state(1,1);state(1,1);repeat(3){follower.pcm(data,1,pcm)};yield()
+        start();state(1,1);state(1,1);repeat(3){follower.pcm(data,1,pcm)};follower.mainAudioReturned();yield()
         assertEquals(listOf("setup1","error1"),events)
         setup={};state(1,0);state(1,1)
         assertEquals(listOf("setup1","attach1"),events.takeLast(2))
     }
 
+    @Test fun ownershipReturnResumesOnlyTheStillRequestedStream()=run {
+        setup={throw MainAudioOwnership.ReceiverHeld()}
+        start();state(1,1);state(1,0);follower.mainAudioReturned();yield()
+        assertEquals(listOf("setup1"),events)
+        state(1,1);setup={};follower.mainAudioReturned();yield()
+        follower.mainAudioReturned();yield();follower.pcm(data,1,pcm)
+        assertEquals(listOf("setup1","setup1","setup1","attach1","pcm1"),events)
+    }
+    @Test fun ownerReturnDuringSuppressedOpenIsNotLost()=run {
+        val finish=CompletableDeferred<Unit>()
+        setup={finish.await();throw MainAudioOwnership.ReceiverHeld()}
+        start();state(1,1);follower.mainAudioReturned();setup={};finish.complete(Unit);yield()
+        assertEquals(listOf("setup1","setup1","attach1"),events)
+    }
     @Test fun lateSetupCannotAttachToANewActivationOfTheSameCategory()=run {
         val first=CompletableDeferred<Unit>();setup={first.await()}
         start();state(1,1);state(1,0);state(1,1)

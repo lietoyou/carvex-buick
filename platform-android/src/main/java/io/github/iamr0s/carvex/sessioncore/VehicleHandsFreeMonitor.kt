@@ -22,10 +22,22 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
     private val changes=object:BroadcastReceiver(){
         @Suppress("DEPRECATION")
         override fun onReceive(context:Context,intent:Intent){
-            if(closed.get()||intent.action!=BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)return
+            if(closed.get())return
             val peer=intent.getParcelableExtra<BluetoothDevice>(BluetoothDevice.EXTRA_DEVICE)?:return
-            if(runCatching{peer.address.equals(target,true)}.getOrDefault(false))
-                report("change",intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1))
+            if(!runCatching{peer.address.equals(target,true)}.getOrDefault(false))return
+            val state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1)
+            when(intent.action){
+                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED->report("change",state)
+                BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED->{
+                    val label=when(state){
+                        BluetoothHeadset.STATE_AUDIO_CONNECTED->"connected"
+                        BluetoothHeadset.STATE_AUDIO_CONNECTING->"connecting"
+                        BluetoothHeadset.STATE_AUDIO_DISCONNECTED->"disconnected"
+                        else->"unknown"
+                    }
+                    log("Vehicle HFP audio=$label; audio link only")
+                }
+            }
         }
     }
     private fun report(source:String,state:Int?){
@@ -46,7 +58,9 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
     @Synchronized fun start(){
         if(closed.get())return
         if(!BondedDevices.permissionGranted(context)){report("permission",null);return}
-        val filter=IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED)
+        val filter=IntentFilter(BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED).apply{
+            addAction(BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED)
+        }
         registered=runCatching{
             if(Build.VERSION.SDK_INT>=33)context.registerReceiver(changes,filter,Context.RECEIVER_EXPORTED)
             else context.registerReceiver(changes,filter)

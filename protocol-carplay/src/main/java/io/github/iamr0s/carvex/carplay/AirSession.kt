@@ -87,6 +87,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val eventSiri=SiriRequests(allowMissingCSeq=true){voice(it.toString())}
     private val screenModes=ScreenResourceModes(modes3B)
     @Volatile var navigationFeedback:(()->Boolean)?=null
+    private val navigationSignals=Channel<Unit>(Channel.CONFLATED)
+    fun navigationChanged(){if(!stopping&&navigationFeedback!=null)navigationSignals.trySend(Unit)}
+    @Volatile var mainAudioReturned:(()->Unit)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
     private val audioOwnership=MainAudioOwnership(log){phone->
@@ -95,7 +98,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         try{control.plist("POST","/command",notification);true}
         catch(t:Throwable){synchronized(commandLock){screenModes.audio(!phone)};throw t}
     }
-    private val modeOutput=Channel<Map<String,Any?>>(16)
+    private data class ModeNotice(val body:Map<String,Any?>,val mainAudio:Boolean)
+    private val modeOutput=Channel<ModeNotice>(16)
     private val uiRestoreReplies=java.util.concurrent.ConcurrentHashMap<RtspMessage,Map<String,Any?>>()
     private var shared:ByteArray?=null
     private var mfi:AccessoryAuth.Mfi?=null
@@ -191,6 +195,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             nowPlayingPublisher.linkReady(state==RuntimeIapState.CONTROL_READY)
         }
         runtimeChanged(state)
+        if(state==RuntimeIapState.CONTROL_READY)navigationChanged()
     },message={command->
         iapTrackKeys.receive(command,runtimeCapabilities)
         if(command.id in setOf(NowPlayingUpdate.START,NowPlayingUpdate.STOP,0x5003)&&
@@ -212,7 +217,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     },identificationAccepted={
         runtimeCapabilities=it.capabilities
         it.adoptNavigation(bootstrap.identification?.navigation)
-    })
+    },navigationChanged=::navigationChanged)
     private val channelFailed=java.util.concurrent.atomic.AtomicBoolean(false)
     private fun channelFailure(source:String,t:Throwable){
         if(stopping)return // Normal stop owns cleanup; rejected late business is not a new failure.
@@ -242,7 +247,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         scope.launch{
             try{for(notification in modeOutput){
                 val control=client?:error("Modes before control session")
-                control.plist("POST","/command",notification)
+                control.plist("POST","/command",notification.body)
+                if(notification.mainAudio && audioOwnership.allowsMainSend())mainAudioReturned?.invoke()
             }}catch(t:Exception){if(isActive)channelFailure("modes-writer",t)}
         }
         scope.launch{
@@ -831,10 +837,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         // Standard keepalive waits for a reply; low-power UDP above is independent.
         // A control deadline invalidates/aborts the old client before session cleanup,
         // so teardown cannot spend another timeout writing to an already dead socket.
-        scope.launch{try{
-            CarPlayControlRequests.keepAlive(c){body->
-                musicFeedback.get()?.observe(body)?.let(log)
-                val active=navigationFeedback?.invoke()?:return@keepAlive
+        if(navigationFeedback!=null)scope.launch{try{
+            for(signal in navigationSignals){
+                val active=navigationFeedback?.invoke()?:continue
                 val change=synchronized(commandLock){
                     if(screenModes.navigationActive==active)null else{
                         screenModes.navigationActive=active
@@ -845,6 +850,12 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     val reply=c.request("POST","/command",Plist.encode(change))
                     if(reply.status !in 200..299)log("Navigation modesChanged rejected: ${reply.status}")
                 }
+            }
+        }catch(t:Exception){if(isActive)channelFailure("navigation",t)}}
+        scope.launch{try{
+            CarPlayControlRequests.keepAlive(c){body->
+                musicFeedback.get()?.observe(body)?.let(log)
+                navigationChanged() // Recheck the live preference and unaccepted updates.
             }
         }catch(t:Exception){if(isActive)channelFailure("feedback",t)}}
     }
@@ -866,7 +877,11 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         val restore=uiRestoreReplies.remove(request)
         if(status!=200)return
         val notification=restore?:modesNotificationAfterReply(request,status,body)?:return
-        if(modeOutput.trySend(notification).isFailure)throw IOException("Modes notification queue unavailable")
+        val params=if(restore==null)Plist.dictionary(request.body)["params"] as? Map<*,*> else null
+        val entry=(params?.get("resources") as? List<*>)?.singleOrNull() as? Map<*,*>
+        val mainAudio=params!=null && screenModes.requestedResource(params)==2 &&
+            (entry?.get("transferType") as? Number)?.toInt() in setOf(2,4)
+        if(modeOutput.trySend(ModeNotice(notification,mainAudio)).isFailure)throw IOException("Modes notification queue unavailable")
     }
     private fun event(r:RtspMessage,replays:SiriRequests=controlSiri):Pair<Int,ByteArray> =
         events.dispatch{authenticatedEvent(r,replays)}
