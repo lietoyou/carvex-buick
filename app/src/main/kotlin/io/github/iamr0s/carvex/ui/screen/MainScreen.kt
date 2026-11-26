@@ -69,6 +69,7 @@ import io.github.iamr0s.carvex.ui.model.UiState
 import io.github.iamr0s.carvex.ui.page.DeviceInfoPage
 import io.github.iamr0s.carvex.ui.page.DevicesPage
 import io.github.iamr0s.carvex.ui.page.LogPage
+import io.github.iamr0s.carvex.ui.page.RemotePage
 import io.github.iamr0s.carvex.ui.page.SettingsPage
 import io.github.iamr0s.carvex.ui.page.WallpaperSettings
 import io.github.iamr0s.carvex.ui.tool.AppInsets
@@ -81,9 +82,9 @@ import kotlinx.coroutines.launch
 
 /** Every screen the app can show. Manage and Logs are "detail" pages pushed on top of a tab. */
 enum class Dest {
-    Devices, Settings, Manage, Logs, Wallpaper;
+    Devices, Settings, Manage, Logs, Wallpaper, Remote;
 
-    val isDetail: Boolean get() = this == Manage || this == Logs || this == Wallpaper
+    val isDetail: Boolean get() = this == Manage || this == Logs || this == Wallpaper || this == Remote
 
     /** Which tab (rail / bottom bar item) this destination belongs to. */
     val tab: Dest get() = if (this == Settings || this == Logs || this == Wallpaper) Settings else Devices
@@ -94,6 +95,7 @@ class Nav(
     val openManage: () -> Unit,
     val openLogs: () -> Unit,
     val openWallpaper: () -> Unit,
+    val openRemote: () -> Unit,
     val back: () -> Unit,
     val askMethod: (deviceId: Int, change: Boolean) -> Unit,
 )
@@ -146,7 +148,10 @@ fun MainScreen(vm: DeviceViewModel) {
         if (!wide && dest == Dest.Manage && state.link is Link.Idle) dest = Dest.Devices
     }
 
-    val goBack = { dest = if (dest == Dest.Manage) Dest.Devices else Dest.Settings }
+    val goBack = { dest = dest.tab }
+    LaunchedEffect(state.progress.remoteSession, dest) {
+        if (dest == Dest.Remote && state.progress.remoteSession == null) dest = Dest.Devices
+    }
     LaunchedEffect(dest) {
         if (suppressNextPopAnimation) {
             withFrameNanos { }
@@ -156,7 +161,7 @@ fun MainScreen(vm: DeviceViewModel) {
     // Activity 1.13 dispatches this callback for both the edge swipe and the
     // ordinary back button. Collecting the progress keeps the detail page
     // moving with the user's finger; cancellation restores it in place.
-    PredictiveBackHandler(enabled = (!wide && dest.isDetail) || dest == Dest.Wallpaper) { progress ->
+    PredictiveBackHandler(enabled = (!wide && dest.isDetail) || dest == Dest.Wallpaper || dest == Dest.Remote) { progress ->
         var committed = false
         try {
             progress.collect { event -> backProgress.snapTo(event.progress) }
@@ -181,6 +186,7 @@ fun MainScreen(vm: DeviceViewModel) {
             openManage = { dest = Dest.Manage },
             openLogs = { dest = Dest.Logs },
             openWallpaper = { dest = Dest.Wallpaper },
+            openRemote = { if (vm.state.value.progress.remoteSession != null) dest = Dest.Remote },
             back = { goBack() },
             askMethod = { id, change -> chooser = Chooser(id, change) },
         )
@@ -248,6 +254,12 @@ fun MainScreen(vm: DeviceViewModel) {
                     ProvideAppInsets(appInsets.copy(content = appInsets.detail)) { WallpaperSettings(nav.back) }
                     return@Row
                 }
+                if (dest == Dest.Remote) {
+                    ProvideAppInsets(appInsets.copy(content = appInsets.detail)) {
+                        RemotePage(state.progress.remoteSession, vm, nav.back)
+                    }
+                    return@Row
+                }
                 Box(Modifier.width(400.dp).fillMaxHeight()) {
                     ProvideAppInsets(appInsets.copy(content = appInsets.middle)) {
                         if (dest.tab == Dest.Devices) DevicesPage(state, vm, nav)
@@ -311,7 +323,7 @@ fun MainScreen(vm: DeviceViewModel) {
             ) { d ->
                 Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     saveableStateHolder.SaveableStateProvider(d.name) {
-                        Page(d, state, vm, nav)
+                        Page(d, state, vm, nav, active = d == dest)
                     }
                 }
             }
@@ -340,13 +352,14 @@ fun MainScreen(vm: DeviceViewModel) {
 }
 
 @Composable
-private fun Page(d: Dest, state: UiState, vm: DeviceViewModel, nav: Nav) {
+private fun Page(d: Dest, state: UiState, vm: DeviceViewModel, nav: Nav, active: Boolean) {
     when (d) {
         Dest.Devices -> DevicesPage(state, vm, nav)
         Dest.Settings -> SettingsPage(state, vm, nav)
         Dest.Manage -> DeviceInfoPage(state, vm, nav, showBack = true)
         Dest.Logs -> LogPage(state, vm, nav, showBack = true)
         Dest.Wallpaper -> WallpaperSettings(nav.back)
+        Dest.Remote -> RemotePage(state.progress.remoteSession.takeIf { active }, vm, nav.back)
     }
 }
 

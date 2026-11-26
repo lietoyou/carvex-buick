@@ -135,6 +135,9 @@ fun DevicesPage(
             )
         }
         if (BuildConfig.FLAVOR == "xiaomi") {
+            item(key = "projection-remote") {
+                RemoteEntry(enabled = state.progress.remoteSession != null, onClick = nav.openRemote)
+            }
             item(key = "encoding-info") { EncodingInfoPanel() }
         }
         item(key = "nearby-label") {

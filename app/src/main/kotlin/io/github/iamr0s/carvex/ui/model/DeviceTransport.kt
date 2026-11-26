@@ -15,6 +15,7 @@ import io.github.iamr0s.carvex.Permissions
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.BondedDevices
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
+import io.github.iamr0s.carvex.sessioncore.ProjectionRemote
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -27,6 +28,7 @@ import kotlinx.coroutines.withContext
  * from [BridgeStore] by [DeviceViewModel].
  */
 interface DeviceTransport {
+    fun openRemote(sessionId: String): ProjectionRemote?
     suspend fun scan(): List<Device>
     suspend fun connect(device: Device, mode: ConnectionMode, consent: suspend (String) -> VehicleConsent): ConnectionEntry
     suspend fun disconnect(device: Device)
@@ -40,6 +42,7 @@ sealed interface ConnectionEntry {
 }
 
 class RealDeviceTransport(private val context: Context) : DeviceTransport {
+    override fun openRemote(sessionId: String) = CarlifeConnectService.openRemote(sessionId)
     companion object {
         /** Modes backed by the current CarPlay bootstrap adapter. */
         val supportedModes: Set<ConnectionMode> = setOf(ConnectionMode.CARPLAY_BLUETOOTH)

@@ -135,6 +135,7 @@ class CarlifeConnectService:Service() {
         fun setVideoBitrate(value:Int){activeInstance?.controller?.setVideoBitrate(value)}
         /** 手动模拟触发一个 CarWith 键码（按键调节区的“模拟”按钮）。 */
         fun triggerCarWithKey(code:Int){activeInstance?.controller?.sendHostKey(code)}
+        fun openRemote(sessionId:String)=activeInstance?.controller?.openRemote(sessionId)
         fun startCarWithAudioProbe(){
             activeInstance?.let{it.controller.startHostAudioProbe()}
         }

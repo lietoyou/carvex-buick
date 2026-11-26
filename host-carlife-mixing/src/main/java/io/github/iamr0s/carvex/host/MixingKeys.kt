@@ -32,6 +32,7 @@ object MixingKeys {
 
 /** One mapper for all four verified mixing component variants. */
 class MixingKeyMapper : HostKeyMapper {
+    override fun homeKey():Int = MixingKeys.HOME
     override fun voiceStart():Int = MixingKeys.START_VOICE
     override fun voiceStop():Int = MixingKeys.STOP_VOICE
 

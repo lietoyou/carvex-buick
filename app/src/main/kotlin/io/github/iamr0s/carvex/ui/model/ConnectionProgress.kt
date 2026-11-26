@@ -8,7 +8,9 @@ data class ConnectionProgress(
     val sessionId: String = "",
     val stage: Stage = Stage.IDLE,
     val detail: String = SessionState().progressText,
-)
+) {
+    val remoteSession: String? get() = sessionId.takeIf { it.isNotEmpty() && stage == Stage.STREAMING }
+}
 
 /** Also used after device discovery, so a refresh cannot downgrade an established link. */
 internal fun UiState.withSession(

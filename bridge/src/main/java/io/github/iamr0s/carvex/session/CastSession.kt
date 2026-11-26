@@ -1,5 +1,7 @@
 package io.github.iamr0s.carvex.session
 
+import io.github.iamr0s.carvex.sessioncore.ProjectionRemote
+
 /**
  * 编排层对 `:app` 的唯一接口。
  *
@@ -25,6 +27,8 @@ interface CastSession {
 
     /** 手动模拟一个宿主键码（按键调节区的“模拟”按钮）。 */
     fun triggerCarWithKey(code: Int)
+
+    fun openRemote(sessionId: String): ProjectionRemote?
 
     /** 开始宿主音频探测（界面诊断用）。 */
     fun startCarWithAudioProbe()

@@ -74,6 +74,12 @@ class SessionController(
     @Volatile private var applyBitrate:((Int)->Unit)?=null
     /** 当前会话里"把一个 CarWith 键码按下/松开发给宿主"的入口；CarPlay 事件映射与手动模拟共用。 */
     @Volatile private var sendKey:((Int,Boolean)->Boolean)?=null
+    @Volatile private var remoteMailbox:RemoteMailbox?=null
+    override fun openRemote(sessionId:String):ProjectionRemote? {
+        val state=BridgeStore.state.value
+        if(disconnecting || state.id!=sessionId || state.stage!=Stage.STREAMING)return null
+        return remoteMailbox?.takeIf{it.sessionId==sessionId}?.open()
+    }
     private val timer=Executors.newSingleThreadScheduledExecutor{r->Thread(r,"session-deadline").apply{isDaemon=true}}
     @Volatile private var disconnecting=false
     override val active:Boolean get()=disconnecting||job?.isActive==true
@@ -413,6 +419,13 @@ class SessionController(
             BridgeStore.log(id,"host capabilities: touch="+caps.touch+" keys="+caps.keys+" microphone="+caps.microphone+" displays="+caps.displayCount)
         fun hostTouch(event:MotionEvent):Boolean =
             if(caps.touch&&protocolCaps.touch) runCatching{h.touch(event)}.getOrDefault(false) else false
+        val remoteGesture=RemoteGesture()
+        var remoteWidth=0
+        var remoteHeight=0
+        fun remoteTouch(frame:PadTouch):Boolean {
+            val event=frame.toHost(remoteWidth,remoteHeight)
+            return try{hostTouch(event).also{if(it)inputs.incrementAndGet()}}finally{event.recycle()}
+        }
         // 宿主键码映射由宿主模块提供；`:session` 只保留语义（媒体 usage、UI 事件前缀、语音起停）。
         val keyMapper=h.keyMapper()
         val keyAdapter=CarPlayKeyAdapter(keyMapper)
@@ -573,6 +586,7 @@ class SessionController(
             }
             synchronized(touchLock){
                 touchClosed=true
+                remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
                 if(pressed){
                     val cancel=MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,lastX,lastY,0).apply{source=InputDevice.SOURCE_TOUCHSCREEN}
                     try{runCatching{hostTouch(cancel)}}finally{cancel.recycle();pressed=false}
@@ -610,6 +624,10 @@ class SessionController(
             override fun log(message:String)=BridgeStore.log(id,message)
             override fun touch(sample:TouchSample):Boolean=synchronized(touchLock){
                 if(ended.get()||touchClosed||!phoneHasScreen.get())return@synchronized false
+                if(remoteGesture.active){
+                    outsideGesture=sample.pressed
+                    return@synchronized true
+                }
                 val map=projectionGeometry.get()?:return@synchronized false
                 if(outsideGesture){
                     outsideGesture=sample.pressed
@@ -792,6 +810,7 @@ class SessionController(
             if(card!=null)card.replay() else deliverMusic()
             air.screenOwnership={phone->synchronized(touchLock){
                 if(ended.get()||touchClosed)return@synchronized false
+                if(!phone)remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
                 if(!phone&&pressed){
                     val cancel=MotionEvent.obtain(downTime,SystemClock.uptimeMillis(),MotionEvent.ACTION_CANCEL,lastX,lastY,0).apply{source=InputDevice.SOURCE_TOUCHSCREEN}
                     val accepted=try{hostTouch(cancel)}finally{cancel.recycle()}
@@ -967,6 +986,28 @@ class SessionController(
                     BridgeStore.log(id,"Host Surface handoff begin: input=${inputWidth}x${inputHeight} dpi=${o.dpi} valid=${v.surface.isValid}")
                     h.surface(v.surface,inputWidth,inputHeight,o.dpi)
                     handingOffSurface=false
+                    if(modes3B){
+                        remoteWidth=inputWidth
+                        remoteHeight=inputHeight
+                        val mailbox=r.own(RemoteMailbox(id))
+                        remoteMailbox=mailbox
+                        sessionScope.launch(Dispatchers.IO){
+                            mailbox.consume { input ->
+                                synchronized(touchLock){
+                                    if(touchClosed || ended.get())return@synchronized
+                                    if(input!=RemoteInput.Cancel && (failed.isCompleted || disconnecting ||
+                                        BridgeStore.state.value.stage!=Stage.STREAMING))return@synchronized
+                                    when(input){
+                                        RemoteInput.Cancel -> remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
+                                        is RemoteInput.Touch -> if(!pressed)remoteGesture.send(input.value,::remoteTouch)
+                                        is RemoteInput.Key -> keyMapper?.let{input.value.hostKey(it,mediaPlayback)}?.let{code->
+                                            if(sendHostKey(code,true))sendHostKey(code,false)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                     BridgeStore.log(id,"Host Surface handoff returned; not a first-frame acknowledgment")
                     if(viewport!=null)BridgeStore.log(id,"Cast viewport applied: $viewport")
                 }
@@ -1100,6 +1141,7 @@ class SessionController(
             BridgeStore.log(id,"Attempt $outcome before cleanup at $where: "+t.stackTraceToString().take(1500))
             throw t
         } finally {
+            remoteMailbox=null
             themeJob?.cancel()
             follower?.close()
             ended.set(true);voiceToggle.close();startAudio.set(null);startSpeech.set(null);audioDemand.close();metrics.cancel(false);applyDynamicFps=null;applyBitrate=null;sendKey=null;carPlayAudioTestJob?.cancel();carPlayAudioTestJob=null;carWithAudioProbeJob?.cancel();carWithAudioProbeJob=null
@@ -1186,6 +1228,7 @@ class SessionController(
         disconnecting=true
         val id=BridgeStore.state.value.id
         val stoppedJob=job;val stoppedCleanup=termination
+        if(remoteMailbox!=null)BridgeStore.update(id){it.copy(stage=Stage.STOPPING,detail=Stage.STOPPING.title)}
         val normalStop=stoppedCleanup?.beginNormalStop()==true
         val stoppedAir=activeAir
         BridgeStore.log(id,"User disconnect; whole-session stop requested before local cleanup")

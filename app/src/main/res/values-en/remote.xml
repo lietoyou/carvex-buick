@@ -1,0 +1,10 @@
+<resources>
+    <string name="remote_title">Keys / Touch</string>
+    <string name="remote_waiting">Available during CarWith projection</string>
+    <string name="remote_pad">CarWith touchpad</string>
+    <string name="remote_close">Back to devices</string>
+    <string name="remote_home">CarWith home</string>
+    <string name="remote_previous">Previous track</string>
+    <string name="remote_toggle">Play or pause</string>
+    <string name="remote_next">Next track</string>
+</resources>

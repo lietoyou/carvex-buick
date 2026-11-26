@@ -3,6 +3,7 @@ package io.github.iamr0s.carvex.host.mixing.service
 import android.app.Notification
 import android.app.PendingIntent
 import android.app.Service
+import io.github.iamr0s.carvex.sessioncore.ProjectionRemote
 import kotlinx.coroutines.flow.Flow
 
 /** Implemented by the consuming Application. Library code does not initialize a DI container. */
@@ -31,6 +32,7 @@ interface MixingServiceSession : AutoCloseable {
     suspend fun disconnect()
     fun setVideoBitrate(value: Int)
     fun sendHostKey(code: Int)
+    fun openRemote(sessionId: String): ProjectionRemote?
     fun startHostAudioProbe()
     fun toggleProtocolAudioTest()
 }

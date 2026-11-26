@@ -1,0 +1,10 @@
+<resources>
+    <string name="remote_title">按键/触摸</string>
+    <string name="remote_waiting">CarWith 投屏后可用</string>
+    <string name="remote_pad">CarWith 触摸板</string>
+    <string name="remote_close">返回设备页</string>
+    <string name="remote_home">CarWith 主页</string>
+    <string name="remote_previous">上一首</string>
+    <string name="remote_toggle">播放或暂停</string>
+    <string name="remote_next">下一首</string>
+</resources>

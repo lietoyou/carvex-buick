@@ -44,6 +44,8 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     private val _state = MutableStateFlow(UiState(settings = loadSettings()))
     val state: StateFlow<UiState> = _state.asStateFlow()
 
+    fun openRemote(sessionId: String) = transport.openRemote(sessionId)
+
     /** One-shot messages for the snackbar. */
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val events: SharedFlow<String> = _events.asSharedFlow()

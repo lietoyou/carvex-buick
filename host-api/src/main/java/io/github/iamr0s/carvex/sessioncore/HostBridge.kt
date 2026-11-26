@@ -62,6 +62,7 @@ interface HostCallbacks {
  * 键码当成协议常量；接第二个生态时就会冲突。现在协议层只问语义，宿主给码。
  */
 interface HostKeyMapper {
+    fun homeKey(): Int? = null
     /** 语音开始/结束的宿主键码（协议侧 `requestSiri` 等事件会用到）。 */
     fun voiceStart(): Int
     fun voiceStop(): Int

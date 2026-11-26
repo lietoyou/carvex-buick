@@ -67,6 +67,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         override fun close() = controller.close()
         override fun setVideoBitrate(value: Int) = controller.setVideoBitrate(value)
         override fun sendHostKey(code: Int) = controller.triggerCarWithKey(code)
+        override fun openRemote(sessionId: String) = controller.openRemote(sessionId)
         override fun startHostAudioProbe() = controller.startCarWithAudioProbe()
         override fun toggleProtocolAudioTest() = controller.toggleCarPlayAudioTest()
     }
