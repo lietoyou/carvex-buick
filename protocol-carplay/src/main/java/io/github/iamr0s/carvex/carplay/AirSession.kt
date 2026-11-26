@@ -146,7 +146,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val iapTrackKeys=IapTrackKeys({prefix,usage,down->
         !stopping&&sourceContextCurrent()&&carPlayKey(prefix,usage,down)
     },log)
-    private val nowPlayingPublisher=NowPlayingPublisher{runtime.send(NowPlayingUpdate.ID,it)}
+    private val nowPlayingPublisher get()=runtime.nowPlaying
     private val subscriptionLock=Any()
     private var runtimeOwnsNowPlaying=false
     private fun emitRuntime(bytes:ByteArray):Boolean{

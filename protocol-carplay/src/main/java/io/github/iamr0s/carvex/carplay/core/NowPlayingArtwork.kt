@@ -65,7 +65,10 @@ internal class NowPlayingArtwork(
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()
         if(!send(setup){error->synchronized(this){if(error!=null&&active===t)active=null}})active=null
-        else log("Artwork SETUP id=$id bytes=${data.size}")
+        else {
+            val digest=java.security.MessageDigest.getInstance("SHA-256").digest(data)
+            log("Artwork SETUP id=$id bytes=${data.size} jpegHash="+digest.take(6).joinToString(""){"%02x".format(it)})
+        }
     }
     @Synchronized fun tick(){
         val t=active?:return

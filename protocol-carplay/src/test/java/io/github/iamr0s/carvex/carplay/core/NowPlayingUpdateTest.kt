@@ -4,6 +4,21 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NowPlayingUpdateTest {
+    @Test fun coverIsBoundToTheCurrentItemAndNeverLeakedAfterClearOrUnsubscribe(){
+        val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
+        val p=NowPlayingPublisher{sent.add(it);true}
+        fun item()=IapWire.parseFieldList(sent.last().single{it.first==0}.second)
+        p.linkReady(true)
+        p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf(),26 to byteArrayOf())))))
+        p.update(NowPlayingUpdate.Track(title="A"),true);assertTrue(p.announceArtwork(128))
+        assertArrayEquals(IapWire.cstring("A"),item()[1]);assertArrayEquals(byteArrayOf(128.toByte()),item()[26])
+        p.update(NowPlayingUpdate.Track(title="A"));assertNotNull(item()[26])
+        p.clearArtwork();p.update(NowPlayingUpdate.Track(title="B"),true);assertNull(item()[26])
+        assertTrue(p.announceArtwork(129));assertArrayEquals(IapWire.cstring("B"),item()[1])
+        p.command(0x5002,IapFields(emptyList()));assertFalse(p.announceArtwork(130))
+        p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf())))))
+        assertNull(item()[26]);assertFalse(p.announceArtwork(130))
+    }
     private fun hex(s:String)=s.replace(" ","").chunked(2).map{it.toInt(16).toByte()}.toByteArray()
     private val subscription=hex("4040001e5000000c00000004000100040004000c00010004000000040001")
     private fun fields(packet:ByteArray)=IapWire.parseFieldList(packet.copyOfRange(6,packet.size))

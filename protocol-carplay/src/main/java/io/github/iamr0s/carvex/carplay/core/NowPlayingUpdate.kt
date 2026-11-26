@@ -104,7 +104,7 @@ object NowPlayingUpdate {
         }
         return value.takeIf{it.toByteArray(Charsets.UTF_8).size<=4096}
     }
-    fun fields(track:Track,selection:Selection=implemented):List<Pair<Int,ByteArray>> {
+    fun fields(track:Track,selection:Selection=implemented,artworkId:Int?=null):List<Pair<Int,ByteArray>> {
         val groups=linkedMapOf<Int,MutableList<Pair<Int,ByteArray>>>()
         fun add(group:Int,id:Int,bytes:ByteArray){
             val attribute=Attribute(group,id)
@@ -124,6 +124,7 @@ object NowPlayingUpdate {
         text(0,12,track.artist);text(0,0x10,track.genre);text(0,0x12,track.composer)
         fun bool(group:Int,id:Int,value:Boolean?){value?.let{add(group,id,byteArrayOf(if(it)1 else 0))}}
         bool(0,0x15,track.isLikeSupported);bool(0,0x16,track.isBanSupported);bool(0,0x17,track.isLiked);bool(0,0x18,track.isBanned)
+        artworkId?.let{require(it in 0..255);add(0,0x1a,byteArrayOf(it.toByte()))}
         u16(0,0x1b,track.chapterCount)
         track.status?.let{add(1,0,byteArrayOf(it.wire.toByte()))}
         track.elapsedMs?.let{add(1,1,IapWire.be32(it))}
@@ -155,14 +156,23 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
     private var ready=false
     private var selection:NowPlayingUpdate.Selection?=null
     private var snapshot=NowPlayingUpdate.Track()
-    @Synchronized fun linkReady(ready:Boolean){this.ready=ready;selection=null}
+    private var artworkId:Int?=null
+    @Synchronized fun linkReady(ready:Boolean){this.ready=ready;selection=null;artworkId=null}
+    @Synchronized fun clearArtwork(){artworkId=null}
+    @Synchronized fun announceArtwork(id:Int):Boolean {
+        val selected=selection?:return false
+        if(!ready || NowPlayingUpdate.Attribute(0,0x1a) !in selected.attributes)return false
+        val sent=emit(NowPlayingUpdate.fields(snapshot,selected,id))
+        if(sent)artworkId=id
+        return sent
+    }
     @Synchronized fun command(id:Int,fields:IapFields):Boolean {
         if(!ready)return false
         when(id){
             // 非法订阅整条丢弃，不改已有 selection（固件返回 0，不中止会话）。
             NowPlayingUpdate.START->{
                 val selected=NowPlayingUpdate.selection(fields)?:return false
-                selection=null
+                selection=null;artworkId=null
                 val initial=NowPlayingUpdate.fields(NowPlayingUpdate.initialDefaults,selected)
                 // A failed enqueue must not let a real update overtake initialization.
                 if(initial.isNotEmpty()&&!emit(initial))return false
@@ -173,7 +183,7 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
                 return current.isEmpty() || emit(current)
             }
             // 5002 没有参数，handler 不读 param；多余参数按固件忽略。
-            NowPlayingUpdate.STOP->selection=null
+            NowPlayingUpdate.STOP->{selection=null;artworkId=null}
             else->return false
         }
         return true
@@ -222,7 +232,8 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
     private fun send(track:NowPlayingUpdate.Track):Boolean {
         val selected=selection?:return false
         if(!ready)return false
-        val fields=NowPlayingUpdate.fields(track,selected)
+        val hasItem=NowPlayingUpdate.fields(track,selected).any{it.first==0}
+        val fields=NowPlayingUpdate.fields(track,selected,artworkId.takeIf{hasItem})
         return fields.isNotEmpty()&&emit(fields)
     }
 }

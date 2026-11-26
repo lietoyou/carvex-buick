@@ -215,6 +215,8 @@ class RuntimeIapTest {
             p.runtime.artwork(byteArrayOf(20,30));p.runtime.artworkSubscription(true)
             p.synchronize(2);assertTrue(p.ready.await(2,TimeUnit.SECONDS))
             p.assertNoApplicationReply()
+            p.runtime.nowPlaying.linkReady(true)
+            p.runtime.nowPlaying.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(0x1a to byteArrayOf())))))
             p.runtime.artworkSubscription(true)
             val control=p.nextData();assertEquals(10,control.session);assertEquals(0x5001,IapWire.u16(control.payload,4))
             val fields=IapWire.parseFieldList(control.payload.copyOfRange(6,control.payload.size))

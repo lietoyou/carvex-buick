@@ -69,8 +69,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     private val link=IapLink(input,output,log,::fail)
     private fun fileAuthorized()=state==RuntimeIapState.CONTROL_READY&&!closed.get()&&!degraded.get()&&
         authorizedGeneration==link.generation&&authorizedEpoch==link.linkEpoch&&link.fileSession!=null
+    internal val nowPlaying=NowPlayingPublisher{send(NowPlayingUpdate.ID,it)}
     private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
-        fileAuthorized()&&send(NowPlayingUpdate.ID,listOf(0 to IapWire.fields(listOf(0x1a to byteArrayOf(id.toByte())))))
+        (fileAuthorized()&&nowPlaying.announceArtwork(id)).also{if(it)log("Artwork item reference id=$id")}
     },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log)
     internal fun artworkSubscription(wanted:Boolean){
         log("Artwork subscription=$wanted fileSession=${link.fileSession?.id}")
@@ -78,7 +79,10 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         link.fileReplyGeneration=authorizedGeneration.takeIf{wanted&&fileAuthorized()}
         artwork.subscription(wanted&&fileAuthorized())
     }
-    internal fun artwork(bytes:ByteArray?)=artwork.update(bytes)
+    internal fun artwork(bytes:ByteArray?)=synchronized(artwork){
+        if(bytes==null)nowPlaying.clearArtwork()
+        artwork.update(bytes)
+    }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
         identification?.sendNavigation(subscription,id){send(id,values)}==true
