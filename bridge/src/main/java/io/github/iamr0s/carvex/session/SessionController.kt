@@ -220,8 +220,7 @@ class SessionController(
         val musicAir=AtomicReference<AirSession?>(null)
         val card=if(modes3B)r.own(MusicCard<CarWithCover>(CoroutineScope(attemptJob+Dispatchers.IO),
             {it.encode(context)},{track,replace->if(!ended.get())musicAir.get()?.nowPlaying(track,replace)},
-            {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},{BridgeStore.log(id,it)},
-            {it.bitmap!=null||it.data!=null})) else null
+            {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},{BridgeStore.log(id,it)})) else null
         var lastCoverKind:String?=null
         val guidance=if(castViewport!=null)HostGuidance() else null
         val guidanceSource=routeSource?.let{open->r.own(GuidanceSource{receive->open(receive){BridgeStore.log(id,it)}})}

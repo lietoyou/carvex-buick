@@ -11,7 +11,7 @@ interface CastSession {
     /** 是否处于连接/断开过程中。 */
     val active: Boolean
 
-    /** 请求建立会话；`fromHost` 表示由宿主界面发起（影响提示文案，不影响协议）。 */
+    /** `fromHost` selects host-provided media, also for an app-initiated session with a bound host. */
     fun start(fromHost: Boolean = false)
 
     /** 主动断开；失败不抛异常，状态通过 `BridgeStore` 广播。 */

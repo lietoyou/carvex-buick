@@ -12,6 +12,7 @@
     <string name="required_permission_error">Required permissions are missing</string>
     <string name="vehicle_bt_connected">%1$s is already connected by Bluetooth.</string>
     <string name="vehicle_bt_requested">Bluetooth connection requested for %1$s.</string>
+    <string name="vehicle_bt_timeout">Timed out waiting for the Classic Bluetooth link to %1$s. CarPlay has not started.</string>
     <string name="vehicle_bt_unavailable">Bluetooth connection request unavailable. Connect to %1$s in Bluetooth settings.</string>
     <string name="vehicle_bt_rejected">Bluetooth request declined by Android. Connect to %1$s in Bluetooth settings.</string>
     <string name="scan_failed">Device scan failed</string>

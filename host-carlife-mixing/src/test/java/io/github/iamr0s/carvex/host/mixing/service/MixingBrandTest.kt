@@ -4,11 +4,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class MixingBrandTest {
-    @Test fun manualServiceStartsCannotImpersonateTheXiaomiHost() {
+    @Test fun onlyValidatedEntriesCanStartAndXiaomiManualUsesHostMedia() {
         for (brand in MixingBrand.all) {
-            assertFalse(brand.canStartSession(false, false))
-            assertEquals(brand.id != "xiaomi", brand.canStartSession(true, false))
-            assertTrue(brand.canStartSession(false, true))
+            assertNull(brand.sessionEntry(false, false))
+            val manual=brand.sessionEntry(true,false)
+            assertEquals(if(brand.id=="xiaomi")MixingBrand.Entry.MANUAL_WITH_HOST else MixingBrand.Entry.MANUAL_LOCAL,manual)
+            assertEquals(brand.id=="xiaomi",manual!!.useHostMedia)
+            assertEquals(MixingBrand.Entry.HOST,brand.sessionEntry(false,true))
+            assertTrue(MixingBrand.Entry.HOST.useHostMedia)
         }
     }
     @Test fun eachVerifiedBrandAcceptsItsOwnEntriesButRejectsOtherBrands() {

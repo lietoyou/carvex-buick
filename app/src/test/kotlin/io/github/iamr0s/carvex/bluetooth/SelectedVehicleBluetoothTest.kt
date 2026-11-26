@@ -9,6 +9,27 @@ class SelectedVehicleBluetoothTest {
     private val a = "00:00:00:00:00:0A"
     private val b = "00:00:00:00:00:0B"
 
+    @Test fun connectedButtonStartsSessionWithoutWaitingForAnAclBroadcast() = runBlocking {
+        var starts=0
+        val bt=prepareSelectedBluetooth(a,{it==a},{error("lookup")},{error("consent")},{error("dial")},{})
+        assertNull(startAfterVehicle(bt,{error("already connected")}){starts++})
+        assertEquals(1,starts)
+    }
+
+    @Test fun acceptedRequestStartsOnlyOnConfirmationAndOtherResultsNeverStart() = runBlocking {
+        val events=mutableListOf<String>()
+        assertNull(startAfterVehicle(VehicleConnection.REQUESTED,{events.add("confirmed");true}){events.add("start")})
+        assertEquals(listOf("confirmed","start"),events)
+        assertEquals(VehicleConnection.TIMED_OUT,startAfterVehicle(VehicleConnection.REQUESTED,{false}){error("not connected")})
+        for(stop in listOf(VehicleConnection.CANCELED,VehicleConnection.REJECTED,VehicleConnection.UNAVAILABLE)){
+            assertEquals(stop,startAfterVehicle(stop,{error("wait")}){error("start")})
+        }
+        assertThrows(CancellationException::class.java){runBlocking{
+            startAfterVehicle(VehicleConnection.REQUESTED,{throw CancellationException()}){error("canceled")}
+        }}
+        Unit
+    }
+
     @Test fun alreadyConnectedDoesNotAskOrDial() = runBlocking {
         assertEquals(VehicleConnection.ALREADY_CONNECTED, prepareSelectedBluetooth(a, { it == a }, { error("unneeded lookup") },
             { error("unexpected prompt") }, { error("duplicate request") }, {}))

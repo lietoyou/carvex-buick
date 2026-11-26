@@ -52,7 +52,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
             MixingSessionStatus(state.progressText.ifBlank { state.stage.title }, state.stage == Stage.FAILED)
         }
 
-        override suspend fun start(fromHost: Boolean) {
+        override suspend fun start(useHostMedia: Boolean) {
             val options = BridgeStore.options.value
             if (ShizukuBluetoothMac.needed(options.phoneMac) && ShizukuBluetoothMac.granted()) {
                 withContext(Dispatchers.IO) { ShizukuBluetoothMac.read() }?.let { mac ->
@@ -60,7 +60,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
                     log("entry", "Shizuku read local Bluetooth MAC: $mac")
                 }
             }
-            controller.start(fromHost)
+            controller.start(useHostMedia)
         }
 
         override suspend fun disconnect() = controller.disconnect()

@@ -37,6 +37,15 @@ class NowPlayingArtworkTest {
         p.art.reply(130,6);assertFalse(p.art.pending())
         p.art.close();p.art.reply(130,1);assertFalse(p.art.pending())
     }
+    @Test fun identicalCoverOnNewItemGetsFreshFileNotJustPreviousId(){
+        val p=Peer();val cover=byteArrayOf(7)
+        p.art.subscription(true);p.art.update(cover);p.art.reply(128,1);p.art.reply(128,5)
+        p.art.update(cover.copyOf());assertEquals(listOf(128),p.ids)
+        p.art.update(null);p.art.update(cover.copyOf())
+        assertEquals(listOf(128,129),p.ids)
+        assertEquals(listOf(4,192,4),p.commands())
+        p.art.reply(129,1);assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),7),p.file.last())
+    }
     @Test fun noSessionOrNoStartDoesNotRetryOnProgress(){
         val p=Peer();p.room=0;p.art.subscription(true);p.art.update(byteArrayOf(1));assertTrue(p.file.isEmpty())
         p.room=100;p.art.subscription(true);p.now=20_000_000_000L

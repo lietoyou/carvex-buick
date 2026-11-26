@@ -182,6 +182,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                             VehicleConnection.REQUESTED -> R.string.vehicle_bt_requested
                             VehicleConnection.UNAVAILABLE -> R.string.vehicle_bt_unavailable
                             VehicleConnection.REJECTED -> R.string.vehicle_bt_rejected
+                            VehicleConnection.TIMED_OUT -> R.string.vehicle_bt_timeout
                             VehicleConnection.CANCELED -> null
                         }
                         text?.let { say(appContext.getString(it, device.name)) }

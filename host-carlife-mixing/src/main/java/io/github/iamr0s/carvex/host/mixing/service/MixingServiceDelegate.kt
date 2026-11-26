@@ -27,7 +27,7 @@ interface MixingServiceSession : AutoCloseable {
     val active: Boolean
     val status: Flow<MixingSessionStatus>
     /** Includes application-specific connection preparation before starting the session. */
-    suspend fun start(fromHost: Boolean)
+    suspend fun start(useHostMedia: Boolean)
     suspend fun disconnect()
     fun setVideoBitrate(value: Int)
     fun sendHostKey(code: Int)

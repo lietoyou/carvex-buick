@@ -5,6 +5,7 @@ import android.os.*
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceDelegate
+import io.github.iamr0s.carvex.host.mixing.service.MixingBrand
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceOwner
 import io.github.iamr0s.carvex.host.mixing.service.MixingServiceSession
 import kotlinx.coroutines.*
@@ -53,19 +54,21 @@ class CarlifeConnectService:Service() {
             intent?.getIntExtra("usb_type", -1) ?: -1,
             intent?.getBooleanExtra("is_box", false) ?: false,
         )
-        if(!delegate.brand.canStartSession(internal&&intent?.action==CONNECT,hostRequest)){delegate.log("entry","Unsupported or invalid service entry");if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId);return START_NOT_STICKY}
+        val entry=delegate.brand.sessionEntry(internal&&intent?.action==CONNECT,hostRequest)
+        if(entry==null){delegate.log("entry","Unsupported or invalid service entry");if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId);return START_NOT_STICKY}
         val missing=delegate.missingPermissions()
         if(missing.isNotEmpty()){delegate.log("entry","Required permission missing: "+missing.joinToString());stopSelf(startId);return START_NOT_STICKY}
         try{startForeground(1,notification("准备连接"))}catch(t:Exception){delegate.log("entry","Foreground start failed "+t.javaClass.simpleName);stopSelf(startId);return START_NOT_STICKY}
-        if(!controller.active&&sessionJob?.isActive!=true)startSession(hostRequest)
+        if(!controller.active&&sessionJob?.isActive!=true)startSession(entry)
         return START_NOT_STICKY
     }
     /** The application owns preparation and session implementation; the service owns their lifetime. */
-    private fun startSession(hostRequest:Boolean){
+    private fun startSession(entry:MixingBrand.Entry){
         sessionJob=scope.launch{
             try {
-                if(delegate.brand.requiresNativeEntry)retainNativeHost()
-                controller.start(hostRequest)
+                delegate.log("entry","Session entry=$entry")
+                if(delegate.brand.needsHostLease)retainNativeHost()
+                controller.start(entry.useHostMedia)
                 controller.status.distinctUntilChanged().first{status->
                     getSystemService(NotificationManager::class.java).notify(1,notification(status.text))
                     status.failed
@@ -102,7 +105,7 @@ class CarlifeConnectService:Service() {
         check(bindService(intent,connection,Context.BIND_AUTO_CREATE)){"CarWith host lease unavailable"}
         hostLease=connection
         check(withTimeoutOrNull(10_000){connected.await();true}==true){"CarWith host lease timed out"}
-        delegate.log("entry","CarWith native entry; host lease connected; starting transport without media callbacks")
+        delegate.log("entry","CarWith host lease connected; starting transport without media callbacks")
     }
     private fun releaseNativeHost(){
         hostLease?.let{hostLease=null;unbindService(it)}

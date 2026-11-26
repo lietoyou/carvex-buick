@@ -6,14 +6,54 @@ import android.bluetooth.BluetoothManager
 import android.bluetooth.BluetoothStatusCodes
 import android.companion.CompanionDeviceManager
 import android.content.Context
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.annotation.RequiresApi
 
 enum class VehicleConsent { GRANTED, CANCELED, UNAVAILABLE }
-enum class VehicleConnection { ALREADY_CONNECTED, REQUESTED, CANCELED, UNAVAILABLE, REJECTED }
+enum class VehicleConnection { ALREADY_CONNECTED, REQUESTED, CANCELED, UNAVAILABLE, REJECTED, TIMED_OUT }
+
+/** A platform admission is not a connected link. Only a confirmed selected peer can start the service. */
+internal suspend fun startAfterVehicle(result: VehicleConnection, awaitLink: suspend () -> Boolean,
+    start: () -> Unit): VehicleConnection? {
+    when(result) {
+        VehicleConnection.ALREADY_CONNECTED -> Unit
+        VehicleConnection.REQUESTED -> if(!awaitLink())return VehicleConnection.TIMED_OUT
+        else -> return result
+    }
+    currentCoroutineContext().ensureActive()
+    start()
+    return null
+}
+
+@RequiresApi(37)
+@SuppressLint("MissingPermission")
+internal suspend fun awaitSelectedClassic(context:Context,address:String):Boolean {
+    val device=context.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(address)?:return false
+    val ready=CompletableDeferred<Unit>()
+    fun checkLink(){if(device.isConnected(BluetoothDevice.TRANSPORT_BREDR))ready.complete(Unit)}
+    val receiver=object:BroadcastReceiver(){
+        override fun onReceive(ctx:Context,intent:Intent){
+            val peer=intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice::class.java)
+            if(intent.action==BluetoothDevice.ACTION_ACL_CONNECTED && device==peer) {
+                try{checkLink()}catch(e:SecurityException){ready.completeExceptionally(e)}
+            }
+        }
+    }
+    context.registerReceiver(receiver,IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED),Context.RECEIVER_EXPORTED)
+    return try {
+        checkLink() // Includes an ACL that came up before registration.
+        withTimeoutOrNull(30_000){ready.await();true}==true
+    }finally{context.unregisterReceiver(receiver)}
+}
 
 internal suspend fun prepareSelectedBluetooth(
     address: String,

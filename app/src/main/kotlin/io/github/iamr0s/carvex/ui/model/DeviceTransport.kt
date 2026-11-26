@@ -1,11 +1,14 @@
 package io.github.iamr0s.carvex.ui.model
 
 import android.content.Context
+import android.os.Build
 import com.baidu.carlife.service.CarlifeConnectService
 import io.github.iamr0s.carvex.BuildConfig
 import io.github.iamr0s.carvex.bluetooth.VehicleConsent
 import io.github.iamr0s.carvex.bluetooth.VehicleConnection
 import io.github.iamr0s.carvex.bluetooth.prepareManualVehicle
+import io.github.iamr0s.carvex.bluetooth.startAfterVehicle
+import io.github.iamr0s.carvex.bluetooth.awaitSelectedClassic
 import io.github.iamr0s.carvex.host.mixing.service.MixingBrand
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.Permissions
@@ -67,10 +70,17 @@ class RealDeviceTransport(private val context: Context) : DeviceTransport {
             val target = device.address.uppercase()
             BridgeStore.configure(BridgeStore.options.value.copy(target = target))
             val brand = MixingBrand.forFlavor(BuildConfig.FLAVOR)
-            if (brand.requiresNativeEntry) {
-                ConnectionEntry.Bluetooth(prepareManualVehicle(context, target, consent) { detail ->
+            if (brand.needsHostLease) {
+                val result=prepareManualVehicle(context, target, consent) { detail ->
                     BridgeStore.log("ui", "Manual vehicle Bluetooth target=$target $detail")
-                })
+                }
+                val stopped=startAfterVehicle(result, {
+                    Build.VERSION.SDK_INT>=37 && awaitSelectedClassic(context,target)
+                }) {
+                    BridgeStore.log("ui","Manual vehicle Bluetooth target=$target link=confirmed; requesting CarPlay session")
+                    CarlifeConnectService.connect(context)
+                }
+                if(stopped==null)ConnectionEntry.ServiceStarted else ConnectionEntry.Bluetooth(stopped)
             } else {
                 CarlifeConnectService.connect(context)
                 ConnectionEntry.ServiceStarted

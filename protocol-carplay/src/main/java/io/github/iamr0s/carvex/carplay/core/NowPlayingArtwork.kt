@@ -17,8 +17,6 @@ internal class NowPlayingArtwork(
     }
     private var current:ByteArray?=null
     private var attempted:ByteArray?=null
-    private var accepted:ByteArray?=null
-    private var acceptedId=0
     private var active:Transfer?=null
     private var nextId=128
     private var enabled=false
@@ -29,8 +27,6 @@ internal class NowPlayingArtwork(
     @Synchronized fun subscription(wanted:Boolean) {
         cancel()
         enabled=wanted;silent=false;attempted=null
-        // A new subscription may have lost its image cache.
-        accepted=null
         offer()
     }
     @Synchronized fun update(bytes:ByteArray?) {
@@ -41,7 +37,7 @@ internal class NowPlayingArtwork(
         offer()
     }
     @Synchronized fun close() {
-        enabled=false;active=null;current=null;attempted=null;accepted=null
+        enabled=false;active=null;current=null;attempted=null
     }
     private fun cancel(){
         val old=active?:return
@@ -52,15 +48,11 @@ internal class NowPlayingArtwork(
         val data=current?:return
         if(!enabled || silent || capacity()<10 || attempted===data)return
         attempted=data
-        if(accepted?.contentEquals(data)==true){
-            announce(acceptedId)
-            return
-        }
+        // File IDs identify transfers, not persistent album-cache entries. After an item
+        // reset (or re-subscription), offer a new transfer even for identical JPEG bytes.
         val id=nextId
         nextId=if(id==255)128 else id+1
         if(!announce(id))return
-        // Do not associate a wrapped ID with an old cached picture.
-        accepted=null
         val t=Transfer(id,data,deadline())
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()
@@ -87,7 +79,7 @@ internal class NowPlayingArtwork(
             3->if(t.phase==Phase.SENDING){t.phase=Phase.PAUSED;t.deadline=deadline()}
             2,6->{log("Artwork ${if(op==2)"CANCEL" else "FAILURE"} id=$id");active=null}
             5->if(t.phase==Phase.OFFERED||t.phase==Phase.SENT){
-                log("Artwork SUCCESS id=$id");accepted=t.bytes;acceptedId=id;active=null
+                log("Artwork SUCCESS id=$id");active=null
             }
         }
     }

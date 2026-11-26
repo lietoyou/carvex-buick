@@ -12,6 +12,7 @@
     <string name="required_permission_error">缺少必要权限</string>
     <string name="vehicle_bt_connected">%1$s 的蓝牙已连接。</string>
     <string name="vehicle_bt_requested">已请求连接 %1$s 的蓝牙。</string>
+    <string name="vehicle_bt_timeout">未等到 %1$s 的经典蓝牙连接，CarPlay 尚未启动。</string>
     <string name="vehicle_bt_unavailable">无法主动连接，请在系统蓝牙设置中连接 %1$s。</string>
     <string name="vehicle_bt_rejected">系统拒绝了连接请求，请在系统蓝牙设置中连接 %1$s。</string>
     <string name="scan_failed">设备扫描失败</string>
