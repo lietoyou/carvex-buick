@@ -1,21 +1,18 @@
 package io.github.iamr0s.carvex.ui.model
 
 import android.content.Context
-import android.content.Intent
 import com.baidu.carlife.service.CarlifeConnectService
 import io.github.iamr0s.carvex.BuildConfig
 import io.github.iamr0s.carvex.bluetooth.VehicleConsent
+import io.github.iamr0s.carvex.bluetooth.VehicleConnection
 import io.github.iamr0s.carvex.bluetooth.prepareManualVehicle
 import io.github.iamr0s.carvex.host.mixing.service.MixingBrand
-import io.github.iamr0s.carvex.host.mixing.service.nativeSettingsIntent
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.Permissions
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.BondedDevices
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 
 /**
@@ -34,7 +31,10 @@ interface DeviceTransport {
     suspend fun ping(device: Device): Int = error("Session ping is not available")
 }
 
-enum class ConnectionEntry { SERVICE_STARTED, HOST_UI_OPENED, OPEN_HOST_MANUALLY, CANCELED }
+sealed interface ConnectionEntry {
+    data object ServiceStarted : ConnectionEntry
+    data class Bluetooth(val result: VehicleConnection) : ConnectionEntry
+}
 
 class RealDeviceTransport(private val context: Context) : DeviceTransport {
     companion object {
@@ -68,25 +68,12 @@ class RealDeviceTransport(private val context: Context) : DeviceTransport {
             BridgeStore.configure(BridgeStore.options.value.copy(target = target))
             val brand = MixingBrand.forFlavor(BuildConfig.FLAVOR)
             if (brand.requiresNativeEntry) {
-                if (mode == ConnectionMode.CARPLAY_BLUETOOTH) {
-                    val proceed = prepareManualVehicle(context, target, consent) { detail ->
-                        BridgeStore.log("ui", "Manual vehicle Bluetooth target=$target $detail")
-                    }
-                    currentCoroutineContext().ensureActive()
-                    if (!proceed) return@withContext ConnectionEntry.CANCELED
-                }
-                val launch = brand.nativeSettingsIntent(context) ?: return@withContext ConnectionEntry.OPEN_HOST_MANUALLY
-                try {
-                    context.startActivity(launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                    ConnectionEntry.HOST_UI_OPENED
-                } catch (_: android.content.ActivityNotFoundException) {
-                    ConnectionEntry.OPEN_HOST_MANUALLY
-                } catch (_: SecurityException) {
-                    ConnectionEntry.OPEN_HOST_MANUALLY
-                }
+                ConnectionEntry.Bluetooth(prepareManualVehicle(context, target, consent) { detail ->
+                    BridgeStore.log("ui", "Manual vehicle Bluetooth target=$target $detail")
+                })
             } else {
                 CarlifeConnectService.connect(context)
-                ConnectionEntry.SERVICE_STARTED
+                ConnectionEntry.ServiceStarted
             }
         }
     }

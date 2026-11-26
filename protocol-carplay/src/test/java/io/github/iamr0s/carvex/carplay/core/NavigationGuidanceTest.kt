@@ -12,11 +12,10 @@ class NavigationGuidanceTest {
     private fun u16(value: Int) = byteArrayOf((value ushr 8).toByte(), value.toByte())
 
     @Test fun componentsAreDecodedAndRepeatedEntriesAggregate(){
-        val started = NavigationGuidance.start(fields(0 to u16(7), 0 to u16(9), 1 to ByteArray(0), 4 to ByteArray(0)))
+        val started = NavigationGuidance.parseStart(fields(0 to u16(7), 0 to u16(9), 1 to ByteArray(0), 4 to ByteArray(0)))
         assertEquals(listOf(7, 9), started!!.components)
         // p1 → 位 0，p4 → 位 4
         assertEquals(0b10001, started.mask)
-        assertTrue(NavigationGuidance.active)
     }
 
     @Test fun feature17GateRequiresTheFourRequiredMessagesButNotOptional5204(){
@@ -27,44 +26,38 @@ class NavigationGuidanceTest {
     }
 
     @Test fun nonEmptyPayloadOnOneToFiveRejectsTheWholeMessage(){
-        assertNull(NavigationGuidance.start(fields(2 to byteArrayOf(1))))
-        assertNull(NavigationGuidance.start(fields(0 to byteArrayOf(1))))
+        assertNull(NavigationGuidance.parseStart(fields(2 to byteArrayOf(1))))
+        assertNull(NavigationGuidance.parseStart(fields(0 to byteArrayOf(1))))
     }
 
     @Test fun repeatedOneToFiveIsRejected(){
-        assertNull(NavigationGuidance.start(fields(3 to ByteArray(0), 3 to ByteArray(0))))
+        assertNull(NavigationGuidance.parseStart(fields(3 to ByteArray(0), 3 to ByteArray(0))))
     }
 
     @Test fun unknownIdsAreIgnored(){
-        val started = NavigationGuidance.start(fields(0 to u16(1), 9 to ByteArray(0)))
+        val started = NavigationGuidance.parseStart(fields(0 to u16(1), 9 to ByteArray(0)))
         assertEquals(listOf(1), started!!.components)
         assertEquals(0, started.mask)
     }
 
     @Test fun stopAcceptsOnlyComponentIds(){
-        NavigationGuidance.start(fields(0 to u16(1)))
-        NavigationGuidance.stop(fields(0 to u16(3), 2 to byteArrayOf(0)))
-        assertFalse(NavigationGuidance.active)
-        assertEquals(listOf(3), NavigationGuidance.components)
+        assertEquals(listOf(3), NavigationGuidance.parseStop(fields(0 to u16(3), 2 to byteArrayOf(0))))
     }
 
     @Test fun emptyStopClearsTheSessionButMalformedComponentDoesNot(){
-        NavigationGuidance.start(fields(0 to u16(1)))
-        assertTrue(NavigationGuidance.stop(fields()))
-        assertFalse(NavigationGuidance.active)
-        assertFalse(NavigationGuidance.stop(fields(0 to byteArrayOf(1))))
-        assertFalse(NavigationGuidance.active)
+        assertEquals(emptyList<Int>(), NavigationGuidance.parseStop(fields()))
+        assertNull(NavigationGuidance.parseStop(fields(0 to byteArrayOf(1))))
     }
 
     @Test fun timezoneUsesP4MaskBitAndNotTheDerivedP5204Bit(){
-        NavigationGuidance.start(fields(4 to ByteArray(0)))
+        val p4=requireNotNull(NavigationGuidance.parseStart(fields(4 to ByteArray(0))))
         val withP4=NavigationGuidance.route(NavigationGuidance.RouteUpdate(
-            components=listOf(1), timezoneOffset=60))
+            components=listOf(1), timezoneOffset=60),p4.mask)
         assertTrue(withP4.any { it.first==21 })
 
-        NavigationGuidance.start(fields(3 to ByteArray(0)))
+        val p3=requireNotNull(NavigationGuidance.parseStart(fields(3 to ByteArray(0))))
         val withOnlyDerivedBit=NavigationGuidance.route(NavigationGuidance.RouteUpdate(
-            components=listOf(1), timezoneOffset=60))
+            components=listOf(1), timezoneOffset=60),p3.mask)
         assertFalse(withOnlyDerivedBit.any { it.first==21 })
     }
 

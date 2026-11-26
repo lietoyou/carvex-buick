@@ -209,7 +209,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     },negotiate={link->
         Bootstrap.negotiateRuntimeIdentification(link,options.phoneMac,options.carPlayName,PairStore(context).identity(),
             experimentalIntegrityOnly=options.experiment,log=log)
-    },identificationAccepted={runtimeCapabilities=it.capabilities})
+    },identificationAccepted={
+        runtimeCapabilities=it.capabilities
+        it.adoptNavigation(bootstrap.identification?.navigation)
+    })
     private val channelFailed=java.util.concurrent.atomic.AtomicBoolean(false)
     private fun channelFailure(source:String,t:Throwable){
         if(stopping)return // Normal stop owns cleanup; rejected late business is not a new failure.
@@ -1044,13 +1047,13 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private fun runtimeArtworkSubscription(wanted:Boolean)=runtime.artworkSubscription(wanted)
     fun nowPlayingArtwork(bytes:ByteArray?){if(modes3B&&!stopping)runtime.artwork(bytes)}
     /** Firmware message 5201. The caller must have an active 5200 subscription. */
-    fun navigationRouteUpdate(values:List<Pair<Int,ByteArray>>):Boolean =
-        if(!NavigationGuidance.active) false
-        else runtime.send(0x5201,NavigationGuidance.routeGuidanceUpdate(values))
-    fun navigationManeuverUpdate(values:List<Pair<Int,ByteArray>>):Boolean =
-        if(!NavigationGuidance.active) false else runtime.send(0x5202,NavigationGuidance.maneuverUpdate(values))
+    val navigationSubscription get()=runtime.navigation
+    fun navigationRouteUpdate(sub:NavigationGuidance.Start,values:List<Pair<Int,ByteArray>>):Boolean =
+        runtime.sendNavigation(sub,0x5201,NavigationGuidance.routeGuidanceUpdate(values))
+    fun navigationManeuverUpdate(sub:NavigationGuidance.Start,values:List<Pair<Int,ByteArray>>):Boolean =
+        runtime.sendNavigation(sub,0x5202,NavigationGuidance.maneuverUpdate(values))
     fun navigationLaneUpdate(values:List<Pair<Int,ByteArray>>):Boolean =
-        if(!NavigationGuidance.active) false else runtime.send(0x5204,NavigationGuidance.laneGuidance(values))
+        navigationSubscription?.let{runtime.sendNavigation(it,0x5204,NavigationGuidance.laneGuidance(values))}==true
     /** Prefer implemented wireless codec from the announcement; PCM is an explicit compatibility fallback. */
     suspend fun createAudio(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?=null,
         stillWanted:()->Boolean={true}):CarPlayAudioStream = withContext(Dispatchers.IO){

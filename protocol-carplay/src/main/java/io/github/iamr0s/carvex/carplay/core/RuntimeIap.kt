@@ -79,6 +79,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.subscription(wanted&&fileAuthorized())
     }
     internal fun artwork(bytes:ByteArray?)=artwork.update(bytes)
+    internal val navigation get()=identification?.navigation
+    internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
+        identification?.sendNavigation(subscription,id){send(id,values)}==true
     @Synchronized private fun transition(next:RuntimeIapState){
         if(closed.get()&&next!=RuntimeIapState.CLOSED)return
         if(degraded.get()&&next!=RuntimeIapState.DEGRADED&&next!=RuntimeIapState.CLOSED)return

@@ -13,6 +13,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 
 enum class VehicleConsent { GRANTED, CANCELED, UNAVAILABLE }
+enum class VehicleConnection { ALREADY_CONNECTED, REQUESTED, CANCELED, UNAVAILABLE, REJECTED }
 
 internal suspend fun prepareSelectedBluetooth(
     address: String,
@@ -21,44 +22,43 @@ internal suspend fun prepareSelectedBluetooth(
     consent: suspend (String) -> VehicleConsent,
     connect: (String) -> Int,
     log: (String) -> Unit,
-): Boolean {
+): VehicleConnection {
     if (connected(address)) {
         log("state=connected action=skip")
-        return true
+        return VehicleConnection.ALREADY_CONNECTED
     }
     log("state=disconnected")
     if (!associated(address)) {
         when (consent(address)) {
-            VehicleConsent.CANCELED -> { log("association=canceled"); return false }
-            VehicleConsent.UNAVAILABLE -> { log("association=unavailable action=native-entry"); return true }
+            VehicleConsent.CANCELED -> { log("association=canceled"); return VehicleConnection.CANCELED }
+            VehicleConsent.UNAVAILABLE -> { log("association=unavailable"); return VehicleConnection.UNAVAILABLE }
             VehicleConsent.GRANTED -> Unit
         }
         currentCoroutineContext().ensureActive()
         if (connected(address)) {
             log("state=connected-after-consent action=skip")
-            return true
+            return VehicleConnection.ALREADY_CONNECTED
         }
     }
     currentCoroutineContext().ensureActive()
     val status = connect(address)
     log(if (status == BluetoothStatusCodes.SUCCESS) "action=connect-requested" else "action=request-rejected status=$status")
-    return true
+    return if (status == BluetoothStatusCodes.SUCCESS) VehicleConnection.REQUESTED else VehicleConnection.REJECTED
 }
 
-/** Returns false only when the user canceled. Platform failures leave the existing host entry available. */
 @SuppressLint("MissingPermission") // The transport checks nearby-device permissions; connect() also needs the association.
 internal suspend fun prepareManualVehicle(
     context: Context, address: String, consent: suspend (String) -> VehicleConsent, log: (String) -> Unit,
-): Boolean {
+): VehicleConnection {
     if (Build.VERSION.SDK_INT < 37) {
-        log("action=native-entry reason=platform-api")
-        return true
+        log("action=unavailable reason=platform-api")
+        return VehicleConnection.UNAVAILABLE
     }
     return try {
         val adapter = context.getSystemService(BluetoothManager::class.java)?.adapter
         if (adapter == null || !adapter.isEnabled) {
-            log("action=native-entry reason=bluetooth-unavailable")
-            return true
+            log("action=unavailable reason=bluetooth-unavailable")
+            return VehicleConnection.UNAVAILABLE
         }
         prepareSelectedBluetooth(address,
             connected = { adapter.getRemoteDevice(it).isConnected(BluetoothDevice.TRANSPORT_BREDR) },
@@ -74,7 +74,7 @@ internal suspend fun prepareManualVehicle(
     } catch (cancelled: CancellationException) {
         throw cancelled
     } catch (error: RuntimeException) {
-        log("action=native-entry reason=${error.javaClass.simpleName}")
-        true
+        log("action=unavailable reason=${error.javaClass.simpleName}")
+        VehicleConnection.UNAVAILABLE
     }
 }

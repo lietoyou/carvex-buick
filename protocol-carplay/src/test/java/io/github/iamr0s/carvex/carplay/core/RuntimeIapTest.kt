@@ -229,6 +229,45 @@ class RuntimeIapTest {
         }
     }
 
+    @Test(timeout=9000) fun runtimeNavigationStartPublishesRouteAndManeuverAndStopRevokesTheSubscription(){
+        val identity=syntheticIdentity().copy(accessorySends=listOf(MessageId(0x52,0),MessageId(0x52,3)),
+            accessoryReceives=listOf(MessageId(0x52,1),MessageId(0x52,2)))
+        IdentifiedRuntimePeer{link->AcceptedIdentification(link.generation,link.linkEpoch,identity)}.use{peer->
+            peer.startReady()
+            assertNull(peer.runtime.navigation)
+            peer.send(0x5200,0 to IapWire.be16(7),1 to byteArrayOf());peer.barrier()
+            val sub=requireNotNull(peer.runtime.navigation)
+            assertEquals(listOf(7),sub.components)
+            // Malformed STOP must not revoke a valid subscription.
+            peer.send(0x5203,0 to byteArrayOf(7));peer.barrier()
+            val route=NavigationGuidance.route(NavigationGuidance.RouteUpdate(sub.components,state=1),sub.mask)
+            val turn=NavigationGuidance.maneuver(NavigationGuidance.ManeuverUpdate(sub.components,index=1,type=3))
+            for((id,fields) in listOf(0x5201 to route,0x5202 to turn)){
+                assertTrue(peer.runtime.sendNavigation(sub,id,fields))
+                val frame=peer.nextData()
+                assertEquals(id,IapWire.u16(frame.payload,4))
+                assertArrayEquals(IapWire.be16(7),IapWire.parseFieldList(frame.payload.copyOfRange(6,frame.payload.size))[0])
+            }
+            peer.send(0x5203);peer.barrier()
+            assertNull(peer.runtime.navigation)
+            assertFalse(peer.runtime.sendNavigation(sub,0x5201,route))
+            peer.send(0x5200,0 to IapWire.be16(7),1 to byteArrayOf());peer.barrier()
+            assertNotSame(sub,peer.runtime.navigation)
+            assertFalse(peer.runtime.sendNavigation(sub,0x5202,turn))
+            peer.runtime.close()
+            assertNull(peer.runtime.navigation)
+        }
+    }
+
+    @Test(timeout=7000) fun runtimeRejectsNavigationStartWithoutBothDirectionDeclarations(){
+        IdentifiedRuntimePeer().use{peer->
+            peer.startReady();peer.send(0x5200,0 to IapWire.be16(7));peer.barrier()
+            assertNull(peer.runtime.navigation)
+            assertTrue(peer.logs.any{it.startsWith("navigation start rejected")})
+            peer.assertNoApplicationReply()
+        }
+    }
+
     @Test(timeout=7000) fun acceptedRuntimeHandlesIdentityDeltaWithoutRepliesOrCapabilityChanges(){
         IdentifiedRuntimePeer().use{peer->
             peer.startReady()

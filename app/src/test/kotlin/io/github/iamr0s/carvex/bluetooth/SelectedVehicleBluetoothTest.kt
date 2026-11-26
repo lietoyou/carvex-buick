@@ -10,22 +10,22 @@ class SelectedVehicleBluetoothTest {
     private val b = "00:00:00:00:00:0B"
 
     @Test fun alreadyConnectedDoesNotAskOrDial() = runBlocking {
-        assertTrue(prepareSelectedBluetooth(a, { it == a }, { error("unneeded lookup") },
+        assertEquals(VehicleConnection.ALREADY_CONNECTED, prepareSelectedBluetooth(a, { it == a }, { error("unneeded lookup") },
             { error("unexpected prompt") }, { error("duplicate request") }, {}))
     }
 
     @Test fun otherConnectedAndAssociatedDeviceCannotSatisfyTarget() = runBlocking {
         val actions = mutableListOf<String>()
-        assertTrue(prepareSelectedBluetooth(a, { it == b }, { it == b },
+        assertEquals(VehicleConnection.REQUESTED, prepareSelectedBluetooth(a, { it == b }, { it == b },
             { actions.add("consent:$it"); VehicleConsent.GRANTED },
             { actions.add("connect:$it"); 0 }, {}))
         assertEquals(listOf("consent:$a", "connect:$a"), actions)
     }
 
-    @Test fun existingAssociationRequestsOnceAndContinuesOnSystemRejection() = runBlocking {
+    @Test fun existingAssociationRequestsOnceAndReportsSystemRejection() = runBlocking {
         val requests = mutableListOf<String>()
         val log = mutableListOf<String>()
-        assertTrue(prepareSelectedBluetooth(a, { false }, { it == a }, { error("unexpected prompt") },
+        assertEquals(VehicleConnection.REJECTED, prepareSelectedBluetooth(a, { false }, { it == a }, { error("unexpected prompt") },
             { requests.add(it); 1 }, { log.add(it) }))
         assertEquals(listOf(a), requests)
         assertTrue(log.last().contains("request-rejected"))
@@ -33,15 +33,15 @@ class SelectedVehicleBluetoothTest {
 
     @Test fun connectingWhileDialogIsOpenDoesNotIssueSecondRequest() = runBlocking {
         var connected = false
-        assertTrue(prepareSelectedBluetooth(a, { connected }, { false },
+        assertEquals(VehicleConnection.ALREADY_CONNECTED, prepareSelectedBluetooth(a, { connected }, { false },
             { connected = true; VehicleConsent.GRANTED }, { error("duplicate request") }, {}))
     }
 
-    @Test fun declinedStopsButUnavailableLeavesOriginalEntryUsable() = runBlocking {
+    @Test fun canceledAndUnavailableBothStopWithoutDialing() = runBlocking {
         for (result in listOf(VehicleConsent.CANCELED, VehicleConsent.UNAVAILABLE)) {
             val proceed = prepareSelectedBluetooth(a, { false }, { false }, { result },
                 { error("no consent") }, {})
-            assertEquals(result == VehicleConsent.UNAVAILABLE, proceed)
+            assertEquals(if (result == VehicleConsent.UNAVAILABLE) VehicleConnection.UNAVAILABLE else VehicleConnection.CANCELED, proceed)
         }
     }
 

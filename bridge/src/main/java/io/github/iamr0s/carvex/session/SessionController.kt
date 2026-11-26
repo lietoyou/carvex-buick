@@ -228,15 +228,6 @@ class SessionController(
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
             if(!ended.get())latestMusic.get()?.let{musicAir.get()?.nowPlaying(it,replaceMedia=replaceMedia)}
         }}
-        fun deliverNavigation(fields:List<Pair<Int,ByteArray>>){
-            if(ended.get())return
-            val air=musicAir.get() ?: return
-            if(!NavigationGuidance.active)return
-            scope.launch(Dispatchers.IO){
-                if(!air.navigationRouteUpdate(fields))
-                    BridgeStore.log(id,"navigation 5201 update not sent")
-            }
-        }
         // Speech output activity is not proof that recognition is listening or has ended.
         // VoiceButtonToggle keeps local accepted requests until a verified host state is available.
         val heldKeys=mutableMapOf<Int,Long>()
@@ -347,7 +338,6 @@ class SessionController(
                     "carlife_show_hud_info"->{
                         val road=intent.getStringExtra("road_name")?:""
                         val remain=intent.getIntExtra("remain_distance",-1)
-                        val components=NavigationGuidance.components
                         BridgeStore.update(id){it.copy(hostHud="${"kind="}${intent.getIntExtra("action",0)}${" turn="}${intent.getIntExtra("navi_turn",0)}${" remains="}${remain}${" total="}${intent.getIntExtra("total_distance",0)}${" road="}${road}")}
                         if(guidance!=null){
                             guidance.hud(intent.getIntExtra("action",1),intent.getBooleanExtra("boxoff_kick",false),
@@ -357,10 +347,15 @@ class SessionController(
                         // Only fields whose CarWith names match the frozen firmware schema are
                         // translated. Product-specific action/turn enums stay diagnostic until
                         // their numeric mapping is captured from the same APK/vehicle pair.
+                        val air=musicAir.get()?:return
+                        val sub=air.navigationSubscription?:return
                         val routeValues=NavigationGuidance.route(NavigationGuidance.RouteUpdate(
-                            components=components,currentRoad=road.takeIf{it.isNotEmpty()},
-                            distanceRemaining=remain.toLong().takeIf{it>=0}))
-                        if(routeValues.isNotEmpty())deliverNavigation(routeValues)
+                            components=sub.components,currentRoad=road.takeIf{it.isNotEmpty()},
+                            distanceRemaining=remain.toLong().takeIf{it>=0}),sub.mask)
+                        if(routeValues.isNotEmpty())scope.launch(Dispatchers.IO){
+                            if(!ended.get()&&!air.navigationRouteUpdate(sub,routeValues))
+                                BridgeStore.log(id,"navigation 5201 update not sent")
+                        }
                     }
                     "carlife_change_theme"->{
                         val mode=intent.getIntExtra("mode",-1)
@@ -774,8 +769,9 @@ class SessionController(
             air.requestViewAreas=requestedViewport!=null
             if(guidance!=null)air.navigationFeedback={
                 guidance.setEnabled(navigationCardEnabled())
-                val active=guidance.flush(NavigationGuidance.components.takeIf{NavigationGuidance.active},
-                    air::navigationRouteUpdate,air::navigationManeuverUpdate)
+                val sub=air.navigationSubscription
+                val active=guidance.flush(sub?.components,{sub!=null&&air.navigationRouteUpdate(sub,it)},
+                    {sub!=null&&air.navigationManeuverUpdate(sub,it)},sub?.mask?:0)
                 guidanceSource?.sync(guidance)
                 active
             }

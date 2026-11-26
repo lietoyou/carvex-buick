@@ -8,6 +8,7 @@ import androidx.lifecycle.viewModelScope
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.ShizukuBluetoothMac
 import io.github.iamr0s.carvex.bluetooth.VehicleConsent
+import io.github.iamr0s.carvex.bluetooth.VehicleConnection
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.sessioncore.Stage
 import io.github.iamr0s.carvex.sessioncore.ConnectionMode
@@ -171,18 +172,19 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 // The UI keeps the legacy Method key for preference migration, but the
                 // transport boundary receives the protocol/carrier pair.
-                when (transport.connect(device, method.mode, consent)) {
-                    ConnectionEntry.CANCELED -> applySessionState(BridgeStore.state.value)
-                    ConnectionEntry.SERVICE_STARTED -> appendLog(group, "INFO" to "real session requested target=${device.address}")
-                    ConnectionEntry.HOST_UI_OPENED -> {
-                        appendLog(group, "INFO" to "Opened CarWith; only its native service entry starts the transport")
-                        // Opening (or backing out of) the host UI is not a live session.
+                when (val entry = transport.connect(device, method.mode, consent)) {
+                    ConnectionEntry.ServiceStarted -> appendLog(group, "INFO" to "real session requested target=${device.address}")
+                    is ConnectionEntry.Bluetooth -> {
+                        appendLog(group, "INFO" to "Bluetooth ${entry.result} target=${device.address}")
                         applySessionState(BridgeStore.state.value)
-                    }
-                    ConnectionEntry.OPEN_HOST_MANUALLY -> {
-                        appendLog(group, "INFO" to "CarWith UI unavailable; target saved for native entry")
-                        applySessionState(BridgeStore.state.value)
-                        say(appContext.getString(R.string.carwith_open_manually))
+                        val text = when (entry.result) {
+                            VehicleConnection.ALREADY_CONNECTED -> R.string.vehicle_bt_connected
+                            VehicleConnection.REQUESTED -> R.string.vehicle_bt_requested
+                            VehicleConnection.UNAVAILABLE -> R.string.vehicle_bt_unavailable
+                            VehicleConnection.REJECTED -> R.string.vehicle_bt_rejected
+                            VehicleConnection.CANCELED -> null
+                        }
+                        text?.let { say(appContext.getString(it, device.name)) }
                     }
                 }
             } catch (cancelled: CancellationException) {

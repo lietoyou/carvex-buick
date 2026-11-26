@@ -25,11 +25,6 @@ object NavigationGuidance {
     data class Lane(val index:Int?=null,val status:Int?=null,val angles:List<Int> = emptyList(),val highlight:Int?=null)
     data class LaneUpdate(val components:List<Int>,val index:Int?=null,val lanes:List<Lane> = emptyList(),val instruction:String?=null)
 
-    @Volatile var components: List<Int> = emptyList(); private set
-    @Volatile var active: Boolean = false; private set
-    /** 位 0=p1、1=p2、2=p3、4=p4、5=p5（位 3 由固件另按 `5204` 是否可发出决定，不是参数）。 */
-    @Volatile var mask: Int = 0; private set
-
     /** Firmware feature-17 gate: 5200/5203 are accessory→phone and 5201/5202 are phone→accessory.
      * 5204 is optional and therefore does not participate in the required-group check. */
     fun featureReady(accessorySends: Set<Int>, accessoryReceives: Set<Int>): Boolean =
@@ -37,10 +32,10 @@ object NavigationGuidance {
             setOf(0x5201, 0x5202).all { it in accessoryReceives }
 
     /**
-     * 解析并生效一次 `5200`。返回 null 表示**按固件应当整条拒绝**：
+     * 解析一次 `5200`。返回 null 表示**按固件应当整条拒绝**：
      * 参数 1..5 非空载荷或重复、参数 0 长度不是 2。
      */
-    fun start(fields: IapFields): Start? {
+    fun parseStart(fields: IapFields): Start? {
         val ids = mutableListOf<Int>()
         var localMask = 0
         for ((id, payload) in fields.ordered) {
@@ -58,27 +53,20 @@ object NavigationGuidance {
                 else -> Unit // ≥6：固件只记日志后忽略
             }
         }
-        val result = Start(ids, localMask)
-        components = ids
-        mask = localMask
-        active = true
-        return result
+        return Start(ids, localMask)
     }
 
     /** `5203`：调用方先通过 feature17/navMainList 闸门；这里只接受参数 0（u16 组件 id，可重复），
      * 其它 id 忽略。空入参按固件传递空组件表并停止；参数 0 的坏长度按固件返回 0，并且不清除已有会话。
      * 其它参数只记录后忽略。 */
-    fun stop(fields: IapFields): Boolean {
+    fun parseStop(fields: IapFields): List<Int>? {
         val ids = mutableListOf<Int>()
         for ((id, payload) in fields.ordered) {
             if (id != 0) continue
-            if (payload.size != 2) return false
+            if (payload.size != 2) return null
             ids += ((payload[0].toInt() and 0xff) shl 8) or (payload[1].toInt() and 0xff)
         }
-        active = false
-        components = ids
-        mask = 0
-        return true
+        return ids
     }
 
     /** 上游消息编码器；没有导航数据源时不会被调用，但字段宽度/类型按 ch16 §2.2–§2.5 校验。 */
@@ -92,7 +80,7 @@ object NavigationGuidance {
         validate(LANE_TYPES, values)
 
     /** Build the exact repeated component and nested-group TLVs used by the firmware senders. */
-    fun route(update:RouteUpdate):List<Pair<Int,ByteArray>> = buildList {
+    fun route(update:RouteUpdate,mask:Int=0):List<Pair<Int,ByteArray>> = buildList {
         update.components.forEach{add(0 to IapWire.be16(it))}
         fun u8(id:Int,v:Int?){v?.let{require(it in 0..255);add(id to byteArrayOf(it.toByte()))}}
         fun u16(id:Int,v:Int?){v?.let{add(id to IapWire.be16(it))}}

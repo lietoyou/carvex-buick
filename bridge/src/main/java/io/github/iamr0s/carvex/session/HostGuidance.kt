@@ -36,7 +36,7 @@ internal class HostGuidance {
         if(sourceGeneration==generation)snapshot=snapshot.copy(totals=value)
     }
 
-    fun flush(ids:List<Int>?,route:(List<Pair<Int,ByteArray>>)->Boolean,maneuver:(List<Pair<Int,ByteArray>>)->Boolean):Boolean {
+    fun flush(ids:List<Int>?,route:(List<Pair<Int,ByteArray>>)->Boolean,maneuver:(List<Pair<Int,ByteArray>>)->Boolean,mask:Int=0):Boolean {
         if(subscription!==ids){routes.clear();maneuvers.clear();subscription=ids}
         val current=snapshot
         val fix=current.fix.takeIf{current.enabled}
@@ -58,7 +58,7 @@ internal class HostGuidance {
                     eta=current.totals?.arrivalEpochSeconds,timeRemaining=current.totals?.seconds,
                     distanceRemaining=remaining,distanceDisplay=remaining?.let(::displayDistance),distanceUnits=remaining?.let(::units),
                     distanceToManeuver=next,distanceToManeuverDisplay=next?.let(::displayDistance),distanceToManeuverUnits=next?.let(::units),
-                    maneuverList=listOf(1),maneuverCount=1,beingShown=true,sourceName="CarWith",sourceSupports=true))))continue
+                    maneuverList=listOf(1),maneuverCount=1,beingShown=true,sourceName="CarWith",sourceSupports=true),mask)))continue
                 routes[id]=current
             }
             val old=maneuvers[id]

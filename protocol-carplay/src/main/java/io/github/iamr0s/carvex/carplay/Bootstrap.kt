@@ -828,22 +828,7 @@ object Bootstrap {
                     // 导航路线引导（第 16 章 §2.1/§2.4）：5200 开始、5203 停止。
                     // 两个 handler 都先经过 feature 17 + navMainList 的四条必需消息闸门；
                     // 5204 是可选项。解析失败按固件"整条拒绝、不回应、不改状态"处理，只记日志。
-                    0x5200->{
-                        if(!NavigationGuidance.featureReady(accessorySends,received)){
-                            log("navigation start rejected: feature 17 required message group incomplete")
-                        }else{
-                            val started=NavigationGuidance.start(fields)
-                            if(started==null)log("navigation start rejected")
-                            else log("navigation start components="+started.components+" mask="+started.mask)
-                        }
-                    }
-                    0x5203->{
-                        if(!NavigationGuidance.featureReady(accessorySends,received))
-                            log("navigation stop rejected: feature 17 required message group incomplete")
-                        else if(NavigationGuidance.stop(fields))
-                            log("navigation stop components="+NavigationGuidance.components)
-                        else log("navigation stop rejected")
-                    }
+                    0x5200,0x5203->requireNotNull(identified).handle(command,generation,linkEpoch,log)
                     // 媒体库（第 17 章 §2.5–§2.9）：4c00/4c02 是库信息开关，4c03/4c05 是库更新开关。
                     // 没有媒体库数据源时，4c00 之后回一条**空库**的 4c01——文档明确"空库也发一条空消息"。
                     0x4c00->{MediaLibrary.startInfo();log("media library info started")
