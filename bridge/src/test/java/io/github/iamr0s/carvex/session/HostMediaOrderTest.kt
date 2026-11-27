@@ -27,10 +27,16 @@ class HostMediaOrderTest {
         }
     }
 
-    @Test fun missingEntryAndLostTransportExitWithoutSurfaceHandoff() {
+    @Test fun waitingForHostCanBeCancelledWithoutHandoff() = runBlocking {
+        val start=CompletableDeferred<Unit>()
+        val wait=async(start=CoroutineStart.UNDISPATCHED){awaitNativeProjection(start,CompletableDeferred());error("unexpected handoff")}
+        assertTrue(wait.isActive)
+        wait.cancel();wait.join()
+        assertTrue(wait.isCancelled);assertFalse(start.isCompleted)
+    }
+    @Test fun lostTransportExitsWithoutSurfaceHandoff() {
         val start=CompletableDeferred<Unit>()
         val failed=CompletableDeferred<Throwable>()
-        assertThrows(IllegalStateException::class.java){runBlocking{awaitNativeProjection(start,failed,1)}}
         val cause=IOException("lost transport")
         failed.complete(cause)
         val reported=assertThrows(IOException::class.java){runBlocking{awaitNativeProjection(start,failed)}}

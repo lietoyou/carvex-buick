@@ -279,6 +279,7 @@ class SessionController(
                 else if(startAudio.get()?.invoke(category,data,pcmFormat)!=true)audio.receive(data,category,pcmFormat)
             }
             override fun audioState(category:Int,state:Int){if(!ended.get()){
+                if(category==1 && state==0)musicAir.get()?.musicPlaybackKey(false)
                 follower?.state(category,state)
                 audio.state(category,state)
                 if(category==1)mediaPlayback.audioLaneActive(state==1)
@@ -327,8 +328,8 @@ class SessionController(
                     if(card!=null){
                         if(parsed!=null){
                             val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
-                            val kind=when{cover?.bitmap!=null->"bitmap";cover?.data!=null->"bytes";cover?.uri!=null->cover.uri.scheme
-                                else->"none or unsupported"}
+                            val kind="address=${cover?.uri?.scheme ?: if(intent.getStringExtra("coverUrl").isNullOrBlank())"absent" else "unsupported"}"+
+                                " bitmap=${cover?.bitmap!=null} bytes=${cover?.data!=null}"
                             if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
                             // The cover URL comes from the current MusicInfo; the Bitmap can still be
                             // CarWith's cached image. Read a validated URI once per item, off Binder.
@@ -444,6 +445,10 @@ class SessionController(
             val action=if(down)KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
             val event=KeyEvent(started,now,action,code,0)
             val accepted=runCatching{h.key(event)}.getOrDefault(false)
+            if(accepted && down && code !in heldKeys){
+                if(code==keyAdapter.mediaUsage(0xb0))musicAir.get()?.musicPlaybackKey(true)
+                if(code==keyAdapter.mediaUsage(0xb1))musicAir.get()?.musicPlaybackKey(false)
+            }
             BridgeStore.log(id,"CarWith key code=$code action=${if(down)"DOWN" else "UP"} source=${event.source} accepted=$accepted")
             if(accepted){if(down)heldKeys[code]=started else heldKeys.remove(code);inputs.incrementAndGet()}
             accepted
@@ -856,11 +861,13 @@ class SessionController(
                 display
             }){display->
                 if(display!=null && nativeStart!=null){
+                    val began=System.nanoTime()
                     if(!nativeStart.isCompleted){
-                        BridgeStore.update(id){it.copy(detail="车机视频通道已建立，等待 CarWith 发起投屏")}
+                        BridgeStore.update(id){it.copy(detail="车机已就绪，等待 CarWith 启动投屏；可手动断开")}
                         BridgeStore.log(id,"Video RECORD accepted; waiting for native CarWith start before Surface handoff")
                     }
                     awaitNativeProjection(nativeStart,failed)
+                    BridgeStore.log(id,"Native CarWith start confirmed; receiver waited ${(System.nanoTime()-began)/1_000_000} ms")
                 }
                 BridgeStore.log(id,if(display!=null)"Receiver video RECORD accepted; attaching host media"
                     else "Receiver control ready without display; attaching host for audio only")

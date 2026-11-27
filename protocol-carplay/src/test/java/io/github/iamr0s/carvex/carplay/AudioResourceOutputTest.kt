@@ -11,6 +11,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class AudioResourceOutputTest {
+    @Test fun permanentMediaRequestCanResumeButBorrowMustWait():Unit=runBlocking {
+        val modes=ScreenResourceModes(true)
+        val owner=MainAudioOwnership({}){true}
+        fun accept(type:Int,take:Int){
+            val p=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to type,"takeConstraint" to take)))
+            val next=requireNotNull(modes.propose(p));modes.commit(next);owner.receiverDeclaredModes(next)
+        }
+        modes.audio(true);accept(3,100)
+        try{owner.takeOwn(true);fail("borrowed main audio")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        accept(4,100);assertTrue(owner.allowsMainSend())
+        accept(1,100);assertFalse(owner.allowsMainSend())
+        owner.takeOwn(true);assertTrue(owner.allowsMainSend())
+    }
     @Test fun receiverModeTransfersActuallyGateMainAudioPackets():Unit=runBlocking {
         val peer=InetAddress.getLoopbackAddress()
         val receiver=DatagramSocket(0,peer).apply{soTimeout=150}

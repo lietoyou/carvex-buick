@@ -8,6 +8,37 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The ownership decision is what keeps a second main stream from being opened while the receiver
  *  owns main audio, so each transition is pinned here rather than only in the transport tests. */
 class MainAudioOwnershipTest {
+    @Test fun onlyEligibleMediaStartsMayTakeBackMainAudio()=runBlocking {
+        val calls=mutableListOf<Boolean>()
+        val owner=MainAudioOwnership({}){calls+=it;true}
+        suspend fun held(){try{owner.takeOwn(mediaStart=true);fail("receiver still holds audio")}catch(_:MainAudioOwnership.ReceiverHeld){}}
+        owner.receiverDeclared(true,500)
+        held()
+        assertTrue(owner.musicKey(true));owner.musicKey(false);held()
+        assertTrue(owner.musicKey(true));owner.takeOwn(mediaStart=true)
+        assertTrue(owner.allowsMainSend())
+        for(constraint in listOf(null,1000)){
+            owner.receiverDeclared(true,constraint)
+            assertFalse(owner.musicKey(true));held()
+        }
+        owner.receiverDeclared(true,100)
+        try{owner.takeOwn();fail("non-media cannot take")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        owner.takeOwn(mediaStart=true)
+        assertEquals(listOf(true,true),calls)
+    }
+    @Test fun takeoverDuringAnAcceptedAnnouncementWins()=runBlocking {
+        lateinit var owner:MainAudioOwnership
+        owner=MainAudioOwnership({}){owner.receiverDeclared(true,1000);true}
+        try{owner.takeOwn();fail("late acknowledgement overrode the car")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        assertFalse(owner.allowsMainSend())
+    }
+    @Test fun refusedMediaTakePreservesTheReceiverAndConsumesThePlayKey()=runBlocking {
+        val owner=MainAudioOwnership({}){false}
+        owner.receiverDeclared(true,500);owner.musicKey(true)
+        try{owner.takeOwn(true);fail("refusal must not accept")}catch(_:IllegalStateException){}
+        assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
+        try{owner.takeOwn(true);fail("stale play key")}catch(_:MainAudioOwnership.ReceiverHeld){}
+    }
     @Test fun transitionBeginIsVisibleBeforeAnnouncementAndFailureIsPreserved()=runBlocking {
         val logs=mutableListOf<String>()
         val failure=java.io.IOException("test")

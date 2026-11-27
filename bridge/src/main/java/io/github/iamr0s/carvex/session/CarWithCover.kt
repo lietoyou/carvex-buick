@@ -59,6 +59,11 @@ internal data class CarWithCover(val bitmap:Bitmap?,val generation:Int,val data:
             u.scheme=="https"&&u.port in setOf(-1,443)&&u.rawUserInfo==null&&u.rawFragment==null&&
                 listOf("music.126.net","y.gtimg.cn","kugouimg.com").any{host==it||host.endsWith(".$it")}
         }
+        internal fun secureCoverAddress(url:String):URI?{
+            allowedHttps(url)?.let{return it}
+            if(!url.startsWith("http://"))return null
+            return allowedHttps("https:"+url.substringAfter(':'))
+        }
         private fun download(url:String):ByteArray?{
             val connection=allowedHttps(url)?.toURL()?.openConnection() as? HttpsURLConnection?:return null
             return try{
@@ -72,8 +77,11 @@ internal data class CarWithCover(val bitmap:Bitmap?,val generation:Int,val data:
             val cover=intent.extras?.get("cover")
             val bitmap=(cover as? Bitmap)?.takeUnless{it.isRecycled}
             val data=(cover as? ByteArray)?.takeIf{it.size in 1..INPUT_LIMIT}
-            val uri=(cover as? Uri ?: intent.getStringExtra("coverUrl")?.takeIf{it.length in 1..4096}?.let(Uri::parse))
-                ?.takeIf{(it.scheme=="content"&&!it.authority.isNullOrEmpty()&&it.userInfo==null)||allowedHttps(it.toString())!=null}
+            val uri=sequenceOf(cover as? Uri,intent.getStringExtra("coverUrl")?.takeIf{it.length in 1..4096}?.let(Uri::parse))
+                .filterNotNull().firstNotNullOfOrNull{
+                    if(it.scheme=="content"&&!it.authority.isNullOrEmpty()&&it.userInfo==null)it
+                    else secureCoverAddress(it.toString())?.let{secure->Uri.parse(secure.toString())}
+                }
             return if(bitmap==null&&data==null&&uri==null)null else CarWithCover(bitmap,bitmap?.generationId?:0,data,uri)
         }
     }

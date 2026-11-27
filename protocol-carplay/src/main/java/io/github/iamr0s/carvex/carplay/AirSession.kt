@@ -92,11 +92,23 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     @Volatile var mainAudioReturned:(()->Unit)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
-    private val audioOwnership=MainAudioOwnership(log){phone->
+    private val audioOwnership=MainAudioOwnership(log,::announceMainAudio)
+    fun musicPlaybackKey(play:Boolean){
+        if(modes3B && audioOwnership.musicKey(play))mainAudioReturned?.invoke()
+    }
+    private suspend fun announceMainAudio(phone:Boolean):Boolean {
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
-        val notification=synchronized(commandLock){screenModes.audio(phone);modes()}
-        try{control.plist("POST","/command",notification);true}
-        catch(t:Throwable){synchronized(commandLock){screenModes.audio(!phone)};throw t}
+        val notification=synchronized(commandLock){
+            if(!audioOwnership.pendingStillCurrent())return false
+            val proposed=screenModes.state.copy(audioOwner=if(phone)1 else 2,audioPermanent=if(phone)1 else 2,
+                audioBorrowed=false,audioTerms=ScreenResourceModes.Conditions())
+            mapOf("type" to "modesChanged","params" to screenModes.params(proposed))
+        }
+        val reply=control.plist("POST","/command",notification)
+        if("status" in reply && (reply["status"] as? Number)?.toLong()!=0L)return false
+        return synchronized(commandLock){
+            if(!audioOwnership.pendingStillCurrent())false else {screenModes.audio(phone);true}
+        }
     }
     private data class ModeNotice(val body:Map<String,Any?>,val mainAudio:Boolean)
     private val modeOutput=Channel<ModeNotice>(16)
@@ -248,7 +260,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             try{for(notification in modeOutput){
                 val control=client?:error("Modes before control session")
                 control.plist("POST","/command",notification.body)
-                if(notification.mainAudio && audioOwnership.allowsMainSend())mainAudioReturned?.invoke()
+                if(notification.mainAudio && audioOwnership.canReevaluateMedia())mainAudioReturned?.invoke()
             }}catch(t:Exception){if(isActive)channelFailure("modes-writer",t)}
         }
         scope.launch{
@@ -878,9 +890,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         if(status!=200)return
         val notification=restore?:modesNotificationAfterReply(request,status,body)?:return
         val params=if(restore==null)Plist.dictionary(request.body)["params"] as? Map<*,*> else null
-        val entry=(params?.get("resources") as? List<*>)?.singleOrNull() as? Map<*,*>
-        val mainAudio=params!=null && screenModes.requestedResource(params)==2 &&
-            (entry?.get("transferType") as? Number)?.toInt() in setOf(2,4)
+        val mainAudio=params!=null && screenModes.requestedResource(params)==2
         if(modeOutput.trySend(ModeNotice(notification,mainAudio)).isFailure)throw IOException("Modes notification queue unavailable")
     }
     private fun event(r:RtspMessage,replays:SiriRequests=controlSiri):Pair<Int,ByteArray> =
@@ -921,7 +931,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 screenModes.commit(proposed)
                 val changedAudio=resource==2
                 if(changedAudio)audioOwnership.receiverDeclaredModes(proposed)
-                log("${"Resource modes applied resource="}${resource}${" screenOwner="}${proposed.owner}${" audioOwner="}${proposed.audioOwner}${"; receiver acceptance pending"}")
+                log("Resource modes applied resource=$resource screenOwner=${proposed.owner} audioOwner=${proposed.audioOwner}"+
+                    " permanentAudio=${proposed.audioPermanent} borrowed=${proposed.audioBorrowed} take=${proposed.audioTerms.take}; receiver acceptance pending")
                 200 to Plist.encode(mapOf("status" to 0,"params" to screenModes.params()))
             }
             "forceKeyFrame"->{
@@ -1163,7 +1174,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 audioOwnershipLock.lock()
                 try{
                     log("Audio ownership category=$category phase=entered waitMs="+(System.nanoTime()-ownershipBegan)/1_000_000)
-                    audioOwnership.takeOwn();mainAudioUsers.incrementAndGet();owned.set(true)
+                    check(stillWanted()){"Host already withdrew audio demand"}
+                    audioOwnership.takeOwn(mediaStart=modes3B&&category==1);mainAudioUsers.incrementAndGet();owned.set(true)
                     log("Audio ownership category=$category phase=reserved users="+mainAudioUsers.get())
                 }
                 finally{audioOwnershipLock.unlock()}
@@ -1196,6 +1208,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             log("${"CarPlay audio SETUP category="}${category}${" type="}${route.type}${"/"}${route.purpose}${" codec="}${candidate.codec}${" "}${format.rate}${"/"}${format.channels}${"; receiver raw-AU profile"}")
             // 音频流与屏幕流同一条连接 URL（固件：'stup' 不设自己的 URL，回落到连接 URL）。
             check(stillWanted()){"Host already withdrew audio demand"}
+            if((category==1||category==3)&&!audioOwnership.allowsMainSend())throw MainAudioOwnership.ReceiverHeld()
             setupAttempted=true
             val response=control.plist("SETUP",connectionPath?:"/",mapOf("streams" to listOf(description)))
             check(!stopping){"Audio session stopping"}

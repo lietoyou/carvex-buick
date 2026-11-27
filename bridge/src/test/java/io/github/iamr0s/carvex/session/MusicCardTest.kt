@@ -9,6 +9,24 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.*
 
 class MusicCardTest {
+    @Test(timeout=6000) fun delayedAlbumAndAnEarlierBitmapDoNotCreateAnotherItemOrOfferStaleArt(){
+        val images=LinkedBlockingQueue<Int>()
+        val held=CountDownLatch(1)
+        val changes=mutableListOf<Boolean>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {_,replace->changes+=replace},{images.add(it?.single()?.toInt()?:-1)},
+            {if("previous-item-bytes" in it)held.countDown()}).use{card->
+            fun report(duration:Long,album:String,cover:Int)=card.update(
+                Track(title="display",artist="credit",album=album,durationMs=duration),cover,true,presentation=true)
+            report(1000,"old",1);assertEquals(1,images.poll(2,TimeUnit.SECONDS))
+            report(1000,"old",2);assertEquals(2,images.poll(2,TimeUnit.SECONDS))
+            report(2000,"old",1);assertTrue(held.await(2,TimeUnit.SECONDS))
+            assertEquals(-1,images.poll())
+            report(2000,"new",3);assertEquals(3,images.poll(2,TimeUnit.SECONDS))
+            assertEquals(listOf(false,false,true,false),changes)
+            assertTrue(images.isEmpty())
+        }
+    }
     @Test(timeout=6000) fun durationBeforeArtistAndBitmapDoesNotPublishThePreviousCover() {
         val images=LinkedBlockingQueue<Int>()
         val held=CountDownLatch(1)
@@ -130,6 +148,9 @@ class MusicCardTest {
         assertArrayEquals(byteArrayOf(5),CarWithCover.limited(ByteArrayInputStream(byteArrayOf(5))))
         assertNull(CarWithCover.limited(ByteArrayInputStream(ByteArray(2*1024*1024+1))))
         assertNotNull(CarWithCover.allowedHttps("https://p1.music.126.net/a.jpg"))
+        assertEquals("https://p1.music.126.net/a.jpg",CarWithCover.secureCoverAddress("http://p1.music.126.net/a.jpg").toString())
+        for(url in listOf("http://192.168.0.1/a","http://music.126.net.example.org/a","http://p1.music.126.net:80/a"))
+            assertNull(url,CarWithCover.secureCoverAddress(url))
         for(url in listOf("http://p1.music.126.net/a","https://127.0.0.1/a","https://music.126.net.attacker.test/",
             "https://user@p1.music.126.net/a","https://y.gtimg.cn:8080/a","file:///cache/photo"))
             assertNull(url,CarWithCover.allowedHttps(url))

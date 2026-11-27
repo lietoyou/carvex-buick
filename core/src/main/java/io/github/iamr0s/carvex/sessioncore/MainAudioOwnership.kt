@@ -20,6 +20,16 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
     class ReceiverHeld:IllegalStateException("Main audio is owned by the receiver; new main SETUP suppressed")
     private var state=State.UNKNOWN
     private var announced=false
+    private var receiverVersion=0L
+    private var pendingVersion:Long?=null
+    private var takeConstraint:Int?=null
+    private var userPlay=false
+    @Synchronized fun canReevaluateMedia()=state==State.OURS || (state==State.THEIRS && takeConstraint==100)
+    @Synchronized fun pendingStillCurrent()=pendingVersion==receiverVersion
+    @Synchronized fun musicKey(play:Boolean):Boolean {
+        userPlay=play && state==State.THEIRS && takeConstraint==500
+        return userPlay
+    }
 
     @Synchronized fun state():State=state
     /** True while our own hold is announced and accepted, so a second announcement is not sent. */
@@ -49,7 +59,10 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
         }
     }
     /** changeModes declared who owns the main audio resource; audioOwner==1 means the phone (us). */
-    @Synchronized fun receiverDeclared(receiverOwns:Boolean){
+    @Synchronized fun receiverDeclared(receiverOwns:Boolean,mediaTakeConstraint:Int?=null){
+        receiverVersion++
+        takeConstraint=mediaTakeConstraint
+        userPlay=false
         val next=if(receiverOwns)State.THEIRS else State.OURS
         if(state!=next){
             // The receiver's declaration is authoritative: a hold of ours it just took over is gone.
@@ -59,23 +72,35 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
         }
     }
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
-    suspend fun takeOwn(){
-        when(synchronized(this){state}){
-            State.THEIRS->{log("MainAudio SETUP deferred: receiver holds main audio");throw ReceiverHeld()}
-            State.OURS->if(synchronized(this){announced})return
-            State.UNKNOWN->Unit
+    suspend fun takeOwn(mediaStart:Boolean=false){
+        val version=synchronized(this){
+            if(state==State.OURS && announced)return
+            if(state==State.THEIRS){
+                val allowed=mediaStart && (takeConstraint==100 || (takeConstraint==500 && userPlay))
+                if(!allowed){log("MainAudio SETUP deferred: receiver holds main audio; take=$takeConstraint");throw ReceiverHeld()}
+                log("MainAudio media take admitted constraint=$takeConstraint explicitPlay=$userPlay")
+            }
+            userPlay=false
+            receiverVersion.also{pendingVersion=it}
         }
-        if(!announceObserved(true)){
-            synchronized(this){state=State.UNKNOWN;announced=false}
-            throw IllegalStateException("Main audio ownership announcement was rejected")
+        val accepted=try{announceObserved(true)}finally{synchronized(this){pendingVersion=null}}
+        synchronized(this){
+            if(receiverVersion!=version){
+                if(state==State.OURS)return
+                throw ReceiverHeld()
+            }
+            if(!accepted)throw IllegalStateException("Main audio ownership announcement was rejected")
+            state=State.OURS;announced=true;log("MainAudio owner=ours; own hold announced and accepted")
         }
-        synchronized(this){state=State.OURS;announced=true;log("MainAudio owner=ours; own hold announced and accepted")}
     }
     /** Drop our hold on main audio; ownership goes back to unknown for the next attempt. */
     suspend fun releaseOwn(){
-        if(!synchronized(this){announced})return
-        synchronized(this){announced=false;state=State.UNKNOWN;log("MainAudio owner=unknown; own hold released")}
-        if(!announceObserved(false))log("MainAudio owner release was not accepted; state stays unknown")
+        synchronized(this){
+            if(!announced)return
+            pendingVersion=receiverVersion;announced=false;state=State.UNKNOWN;log("MainAudio owner=unknown; own hold released")
+        }
+        try{if(!announceObserved(false))log("MainAudio release not acknowledged")}
+        finally{synchronized(this){pendingVersion=null}}
     }
     /** Categories 1 and 3 send only while we hold main audio; unknown and receiver-held both withhold. */
     @Synchronized fun allowsMainSend():Boolean=state==State.OURS
