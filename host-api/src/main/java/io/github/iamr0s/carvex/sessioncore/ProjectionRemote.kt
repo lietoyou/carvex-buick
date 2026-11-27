@@ -2,9 +2,9 @@ package io.github.iamr0s.carvex.sessioncore
 
 import android.view.MotionEvent
 
-enum class RemoteButton { HOME, PREVIOUS, PLAY_PAUSE, NEXT }
+enum class RemoteButton { HOME, PREVIOUS, PLAY_PAUSE, NEXT, BACK }
 
-/** Coordinates are relative to the touch pad, never to the receiver or the wallpaper. */
+/** Normalized CarWith content coordinates, with the origin at top left. */
 data class PadPoint(val id: Int, val x: Float, val y: Float) {
     companion object {
         fun fraction(pixel: Float, extent: Int): Float =
@@ -26,6 +26,9 @@ data class PadTouch(val action: Int, val down: Long, val at: Long, val points: L
 
 /** Non-blocking UI handle tied to one foreground remote page and one projection attempt. */
 interface ProjectionRemote : AutoCloseable {
+    val supportsCursor: Boolean
+    fun cursor(point: PadPoint?)
+    fun tapCursor(point: PadPoint, at: Long)
     fun touch(frame: PadTouch)
     fun press(button: RemoteButton)
 }

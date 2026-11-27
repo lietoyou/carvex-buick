@@ -22,6 +22,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.roundToInt
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.Flow
 
@@ -53,7 +54,7 @@ class EncoderFrontSurface private constructor(
     private val display:EGLDisplay,private val context:EGLContext,private val window:EGLSurface,
     private val texture:SurfaceTexture,private val textureId:Int,
     private val program:Int,private val matrix:Int,private val sampler:Int,private val quad:FloatBuffer,
-    private val viewport:CastViewport?,private val backdrop:Backdrop?,fixedFps:Int?
+    private val viewport:CastViewport?,private val backdrop:Backdrop?,private val cursorProgram:Int,fixedFps:Int?
 ):AutoCloseable {
     /** Where the picture source renders. The encoder only ever sees what this blits. */
     val surface:Surface=Surface(texture)
@@ -66,6 +67,11 @@ class EncoderFrontSurface private constructor(
     private val closed=AtomicBoolean(false)
     private val drawFailure=AtomicBoolean(false)
     private val transform=FloatArray(16)
+    private val pointer=AtomicReference<PadPoint?>()
+    internal val supportsCursor get()=cursorProgram!=0
+    internal fun cursor(point:PadPoint?){
+        if(supportsCursor && pointer.getAndSet(point)!=point)repeat()
+    }
     /** Shortest gap between two blits; 0 keeps every frame. See [markFresh]. */
     @Volatile private var minIntervalNs=0L
     /** When a frame actually reached the codec; read and written on the GL thread only. */
@@ -112,12 +118,29 @@ class EncoderFrontSurface private constructor(
                 GLES20.glViewport(viewport.left,viewport.bottom,viewport.inputWidth,viewport.inputHeight)
             }
             paint(program,GLES11Ext.GL_TEXTURE_EXTERNAL_OES,textureId,sampler,matrix,transform)
+            pointer.get()?.let { paintCursor(it) }
             if(ptsNs!=null)check(EGLExt.eglPresentationTimeANDROID(display,window,ptsNs))
             if(EGL14.eglSwapBuffers(display,window))submissions.incrementAndGet()
             lastBlitNs=System.nanoTime()
         }catch(t:Throwable){
             if(drawFailure.compareAndSet(false,true))log("front-surface-draw-failed")
         }
+    }
+
+    private fun paintCursor(point:PadPoint){
+        val v=viewport?:return
+        val (x,y)=v.cursorPixel(point)
+        val radius=(minOf(v.inputWidth,v.inputHeight)*.016f).roundToInt().coerceIn(6,22)
+        GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+        GLES20.glScissor(v.left,v.bottom,v.inputWidth,v.inputHeight)
+        GLES20.glViewport(x-radius,y-radius,2*radius+1,2*radius+1)
+        GLES20.glEnable(GLES20.GL_BLEND)
+        GLES20.glBlendFunc(GLES20.GL_SRC_ALPHA,GLES20.GL_ONE_MINUS_SRC_ALPHA)
+        GLES20.glUseProgram(cursorProgram)
+        // The video pass already bound this quad's position and UV attributes at indices 0 and 1.
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP,0,4)
+        GLES20.glDisable(GLES20.GL_BLEND)
+        GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
     }
 
     private fun paint(program:Int,target:Int,id:Int,sampler:Int,matrix:Int,transform:FloatArray){
@@ -143,6 +166,7 @@ class EncoderFrontSurface private constructor(
             try {
                 texture.setOnFrameAvailableListener(null)
                 backdrop?.close()
+                if(cursorProgram!=0)GLES20.glDeleteProgram(cursorProgram)
                 GLES20.glDeleteProgram(program)
                 EGL14.eglMakeCurrent(display,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_SURFACE,EGL14.EGL_NO_CONTEXT)
                 runCatching{EGL14.eglDestroySurface(display,window)}
@@ -204,6 +228,14 @@ class EncoderFrontSurface private constructor(
             "uniform samplerExternalOES uSampler;\n"+
             "varying vec2 vTexture;\n"+
             "void main(){gl_FragColor=texture2D(uSampler,vTexture);}\n"
+        private const val CURSOR_VERTEX=
+            "attribute vec4 aPosition; attribute vec2 aTexture; varying vec2 vTexture;"+
+            "void main(){gl_Position=aPosition;vTexture=aTexture;}"
+        private const val CURSOR_FRAGMENT=
+            "precision mediump float; varying vec2 vTexture;"+
+            "void main(){float r=length(vTexture*2.0-1.0);"+
+            "float ink=1.0-smoothstep(0.63,0.76,r);"+
+            "gl_FragColor=vec4(vec3(0.08+0.92*ink),1.0-smoothstep(0.86,1.0,r));}"
 
         /** Builds the front surface, or null when this device refuses the EGL setup. */
         fun create(width:Int,height:Int,target:Surface,viewport:CastViewport?=null,background:BackdropSource?=null,fixedFps:Int?=null,log:(String)->Unit):EncoderFrontSurface? {
@@ -277,8 +309,10 @@ class EncoderFrontSurface private constructor(
                         Backdrop(id[0],bg,GLES20.glGetUniformLocation(bg,"uSampler"),GLES20.glGetUniformLocation(bg,"uMatrix"))
                 }.onFailure{log("backdrop-unavailable")}.getOrNull() else null
                 val texture=SurfaceTexture(textureId).apply{setDefaultBufferSize(viewport?.inputWidth?:width,viewport?.inputHeight?:height)}
+                val cursorProgram=if(viewport==null)0 else runCatching { buildProgram(CURSOR_FRAGMENT,CURSOR_VERTEX) }
+                    .onFailure { log("cursor-overlay-unavailable") }.getOrDefault(0)
                 val created=EncoderFrontSurface(width,height,thread,handler,log,display,context,window,texture,textureId,
-                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop,fixedFps)
+                    program,GLES20.glGetUniformLocation(program,"uMatrix"),GLES20.glGetUniformLocation(program,"uSampler"),quad(),viewport,backdrop,cursorProgram,fixedFps)
                 // The listener runs on the GL thread, so a submission and the blit that answers it never
                 // race; the pending flag collapses a burst into one blit.
                 texture.setOnFrameAvailableListener({created.markFresh()},handler)
@@ -295,8 +329,8 @@ class EncoderFrontSurface private constructor(
             }
         }
 
-        private fun buildProgram(fragmentSource:String=FRAGMENT):Int {
-            val vertex=compileShader(GLES20.GL_VERTEX_SHADER,VERTEX)
+        private fun buildProgram(fragmentSource:String=FRAGMENT,vertexSource:String=VERTEX):Int {
+            val vertex=compileShader(GLES20.GL_VERTEX_SHADER,vertexSource)
             val fragment=compileShader(GLES20.GL_FRAGMENT_SHADER,fragmentSource)
             val program=GLES20.glCreateProgram()
             GLES20.glAttachShader(program,vertex)
@@ -369,3 +403,7 @@ class EncoderFrontSurface private constructor(
         }
     }
 }
+
+/** Content top-left touch coordinates to a pixel center in the bottom-left EGL viewport. */
+internal fun CastViewport.cursorPixel(p:PadPoint)=Pair(
+    left+(p.x*(inputWidth-1)).roundToInt(), bottom+inputHeight-1-(p.y*(inputHeight-1)).roundToInt())

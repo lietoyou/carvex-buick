@@ -63,6 +63,7 @@ interface HostCallbacks {
  */
 interface HostKeyMapper {
     fun homeKey(): Int? = null
+    fun backKey(): Int? = null
     /** 语音开始/结束的宿主键码（协议侧 `requestSiri` 等事件会用到）。 */
     fun voiceStart(): Int
     fun voiceStop(): Int

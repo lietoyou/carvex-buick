@@ -51,7 +51,7 @@ class RemoteInputTest {
     }
 
     @Test fun pageReplacementAndDisconnectDropPendingCommandsAndCoalesceOnlyMoves() = runBlocking {
-        val mailbox = RemoteMailbox("s1")
+        val mailbox = RemoteMailbox("s1", true)
         val old = mailbox.open()!!
         old.press(RemoteButton.NEXT)
         val current = mailbox.open()!!
@@ -77,9 +77,49 @@ class RemoteInputTest {
         assertFalse(result.any { it is RemoteInput.Key })
     }
 
+    @Test fun cursorMovesCoalesceButNeverPassAClickOrSurviveClosingThePage() = runBlocking {
+        val mailbox = RemoteMailbox("s", true)
+        val remote = mailbox.open()!!
+        remote.cursor(one)
+        remote.cursor(two)
+        remote.tapCursor(two, 37)
+        remote.cursor(one)
+        val result = mutableListOf<RemoteInput>()
+        val worker = launch(start = CoroutineStart.UNDISPATCHED) { mailbox.consume(result::add) }
+        assertEquals(listOf(RemoteInput.Cancel, RemoteInput.Cursor(two), RemoteInput.Tap(two, 37),
+            RemoteInput.Cursor(one)), result)
+        remote.close()
+        remote.cursor(two)
+        remote.tapCursor(two, 40)
+        yield()
+        assertEquals(RemoteInput.Cancel, result.last())
+        assertEquals(5, result.size)
+        mailbox.close()
+        worker.join()
+    }
+
+    @Test fun mouseTapUsesTheDisplayedPointAndDoesNotLeaveAFingerDown() {
+        val sent = mutableListOf<PadTouch>()
+        val gesture = RemoteGesture()
+        gesture.tap(two, 12, sent::add)
+        assertEquals(listOf(PadTouch(ACTION_DOWN, 12, 12, listOf(two)), PadTouch(ACTION_UP, 12, 12, listOf(two))), sent)
+        assertFalse(gesture.active)
+        sent.clear()
+        gesture.tap(two, 15) { sent.add(it); false }
+        assertEquals(listOf(ACTION_DOWN), sent.map { it.action })
+    }
+
+    @Test fun dotMatchesHostPixelsInsideAnOffsetViewportIncludingEdges() {
+        val view = CastViewport(1920, 720, 801, 401, 120, 55)
+        assertEquals(120 to 455, view.cursorPixel(PadPoint(0, 0f, 0f)))
+        assertEquals(920 to 55, view.cursorPixel(PadPoint(0, 1f, 1f)))
+        assertEquals(520 to 255, view.cursorPixel(PadPoint(0, .5f, .5f)))
+    }
+
     @Test fun buttonsUseHostMappingAndToggleReflectsMainAudio() {
         val mapper = object : HostKeyMapper {
             override fun homeKey() = 8103
+            override fun backKey() = 4
             override fun mediaKey(usage: Int) = mapOf(0xb0 to 8109, 0xb1 to 8110, 0xb5 to 8102, 0xb6 to 8101)[usage]
             override fun uiKey(eventId: String): Int? = null
             override fun voiceStart() = 8107
@@ -87,6 +127,7 @@ class RemoteInputTest {
         }
         val playback = MediaPlaybackToggle()
         assertEquals(8103, RemoteButton.HOME.hostKey(mapper, playback))
+        assertEquals(4, RemoteButton.BACK.hostKey(mapper, playback))
         assertEquals(8101, RemoteButton.PREVIOUS.hostKey(mapper, playback))
         assertEquals(8102, RemoteButton.NEXT.hostKey(mapper, playback))
         playback.audioLaneActive(true)

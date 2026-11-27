@@ -173,6 +173,8 @@ class VideoEncoder(val width:Int,val height:Int,fps:Int,bitrate:Int,hostFormat:B
     private val codecSurface=started.surface
     /** Null when EGL is unavailable here; the codec surface then goes straight to the picture source. */
     private val front:EncoderFrontSurface?
+    internal val supportsCursor get()=front?.supportsCursor==true
+    internal fun cursor(point:PadPoint?) { front?.cursor(point) }
     private val frameSampler=CanvasFrameSampler()
     internal fun sampleFrames(now:Long,encoded:Long)=frameSampler.sample(now,front?.inputCallbacks,front?.composedFrames,encoded)
     val surface:Surface

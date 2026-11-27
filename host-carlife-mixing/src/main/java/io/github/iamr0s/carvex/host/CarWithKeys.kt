@@ -27,5 +27,7 @@ object CarWithKeys {
     val catalog:List<Pair<Int,String>> =MixingKeys.catalog
 }
 
-/** Compatibility facade for callers using the original name. */
-object CarWithKeyMapper : HostKeyMapper by MixingKeyMapper()
+/** CarWith accepts standard Android keys as well as the shared mixing commands. */
+object CarWithKeyMapper : HostKeyMapper by MixingKeyMapper() {
+    override fun backKey(): Int = android.view.KeyEvent.KEYCODE_BACK
+}

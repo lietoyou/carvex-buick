@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.host.vendor
 
 import android.content.Context
+import io.github.iamr0s.carvex.host.CarWithKeyMapper
 import io.github.iamr0s.carvex.hostregistry.HostPlugin
 import io.github.iamr0s.carvex.sessioncore.CastHost
 import io.github.iamr0s.carvex.sessioncore.HostCallbacks
@@ -21,6 +22,7 @@ val XiaomiHostPlugin: HostPlugin = plugin(VendorHostConfig(
     id = "xiaomi", displayName = "小米 CarWith",
     hostPackage = "com.miui.carlink",
     serviceClass = "com.xiaomi.ucar.carlife.CarlifeConnService",
+    keyMapper = CarWithKeyMapper,
 ))
 
 /** OPPO Car+ endpoint. */

@@ -16,6 +16,8 @@ class MixingKeyMapperTest {
 
     @Test fun documentedConsumerAndTelephonyUsagesHaveCarWithTargets() {
         val mapper=MixingKeyMapper()
+        assertNull(mapper.backKey())
+        assertEquals(4,CarWithKeyMapper.backKey())
         assertEquals(MixingKeys.PLAY,mapper.mediaKey(0xb0))
         assertEquals(MixingKeys.PAUSE,mapper.mediaKey(0xb1))
         assertEquals(MixingKeys.NEXT_TRACK,mapper.mediaKey(0xb5))

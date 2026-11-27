@@ -956,6 +956,7 @@ class SessionController(
                         else "Encoder front surface unavailable; frame source feeds the encoder directly")
                     "front-surface-draw-failed"->BridgeStore.log(id,"drawing into the encoder front surface failed; stopped repeating the log")
                     "backdrop-unavailable"->BridgeStore.log(id,"Wallpaper unavailable; using solid background")
+                    "cursor-overlay-unavailable"->BridgeStore.log(id,"Mouse cursor unavailable; direct touch is still enabled")
                     else->VideoDiagnosticLog.message(name,value)?.let{BridgeStore.log(id,it)}
                 }},stopSend={air.closeVideo()},
                     // Opt-in latency trade: the front surface is the only way a still CarWith picture
@@ -1003,7 +1004,7 @@ class SessionController(
                     if(modes3B){
                         remoteWidth=inputWidth
                         remoteHeight=inputHeight
-                        val mailbox=r.own(RemoteMailbox(id))
+                        val mailbox=r.own(RemoteMailbox(id,v.supportsCursor && caps.touch && protocolCaps.touch))
                         remoteMailbox=mailbox
                         sessionScope.launch(Dispatchers.IO){
                             mailbox.consume { input ->
@@ -1012,7 +1013,15 @@ class SessionController(
                                     if(input!=RemoteInput.Cancel && (failed.isCompleted || disconnecting ||
                                         BridgeStore.state.value.stage!=Stage.STREAMING))return@synchronized
                                     when(input){
-                                        RemoteInput.Cancel -> remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
+                                        RemoteInput.Cancel -> {
+                                            v.cursor(null)
+                                            remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
+                                        }
+                                        is RemoteInput.Cursor -> {
+                                            remoteGesture.cancel(SystemClock.uptimeMillis(),::remoteTouch)
+                                            v.cursor(input.point)
+                                        }
+                                        is RemoteInput.Tap -> if(!pressed)remoteGesture.tap(input.point,input.at,::remoteTouch)
                                         is RemoteInput.Touch -> if(!pressed)remoteGesture.send(input.value,::remoteTouch)
                                         is RemoteInput.Key -> keyMapper?.let{input.value.hostKey(it,mediaPlayback)}?.let{code->
                                             if(sendHostKey(code,true))sendHostKey(code,false)
