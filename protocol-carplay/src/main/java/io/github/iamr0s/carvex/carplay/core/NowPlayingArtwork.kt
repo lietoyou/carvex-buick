@@ -31,9 +31,13 @@ internal class NowPlayingArtwork(
     }
     @Synchronized fun update(bytes:ByteArray?) {
         if(bytes!=null && (bytes.isEmpty()||bytes.size>MAX_BYTES))return
-        if(current===bytes || (bytes!=null && current?.contentEquals(bytes)==true))return
+        if(bytes!=null && current?.contentEquals(bytes)==true)return
+        // null is an explicit item boundary, not a missing field in a metadata update.
+        current=bytes?:byteArrayOf()
+        if(bytes!=null && active?.bytes?.isEmpty()==true)return
         cancel()
-        current=bytes;attempted=null
+        attempted=null
+        if(bytes==null)silent=false
         offer()
     }
     @Synchronized fun close() {
@@ -43,6 +47,12 @@ internal class NowPlayingArtwork(
         val old=active?:return
         active=null
         send(byteArrayOf(old.id.toByte(),2)){}
+    }
+    private fun finish(t:Transfer){
+        if(active!==t)return
+        active=null
+        // A JPEG may arrive while the peer is receiving the clear. Only the newest is relevant.
+        if(t.bytes.isEmpty() && current?.isNotEmpty()==true)offer()
     }
     private fun offer(){
         val data=current?:return
@@ -56,7 +66,7 @@ internal class NowPlayingArtwork(
         val t=Transfer(id,data,deadline())
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()
-        if(!send(setup){error->synchronized(this){if(error!=null&&active===t)active=null}})active=null
+        if(!send(setup){error->synchronized(this){if(error!=null)finish(t)}})finish(t)
         else {
             val digest=java.security.MessageDigest.getInstance("SHA-256").digest(data)
             log("Artwork SETUP id=$id bytes=${data.size} jpegHash="+digest.take(6).joinToString(""){"%02x".format(it)})
@@ -65,9 +75,10 @@ internal class NowPlayingArtwork(
     @Synchronized fun tick(){
         val t=active?:return
         if(now()-t.deadline<0)return
-        if(t.phase==Phase.OFFERED)silent=true
+        if(t.phase==Phase.OFFERED && t.bytes.isNotEmpty())silent=true
         log("Artwork timeout id=${t.id} phase=${t.phase}")
         cancel()
+        if(t.bytes.isEmpty() && current?.isNotEmpty()==true)offer()
     }
     @Synchronized fun reply(id:Int,op:Int){
         val t=active?.takeIf{it.id==id}?:return
@@ -77,16 +88,16 @@ internal class NowPlayingArtwork(
                 log("Artwork START id=$id");t.phase=Phase.SENDING;t.deadline=deadline();pump(t)
             }
             3->if(t.phase==Phase.SENDING){t.phase=Phase.PAUSED;t.deadline=deadline()}
-            2,6->{log("Artwork ${if(op==2)"CANCEL" else "FAILURE"} id=$id");active=null}
+            2,6->{log("Artwork ${if(op==2)"CANCEL" else "FAILURE"} id=$id");finish(t)}
             5->if(t.phase==Phase.OFFERED||t.phase==Phase.SENT){
-                log("Artwork SUCCESS id=$id");active=null
+                log("Artwork SUCCESS id=$id");finish(t)
             }
         }
     }
     private fun pump(t:Transfer){
         if(t.phase!=Phase.SENDING||t.writing||active!==t)return
         val room=capacity().coerceAtMost(4096)
-        if(room<1){active=null;return}
+        if(room<1){finish(t);return}
         val start=t.offset
         val end=minOf(start+room,t.bytes.size)
         val flags=(if(start==0)128 else 0) or (if(end==t.bytes.size)64 else 0)
@@ -97,9 +108,9 @@ internal class NowPlayingArtwork(
         if(!send(packet){error->synchronized(this){
             if(active===t){
                 t.writing=false
-                if(error!=null)active=null else pump(t)
+                if(error!=null)finish(t) else pump(t)
             }
-        }})active=null
+        }})finish(t)
     }
     companion object { const val MAX_BYTES=256*1024 }
 }

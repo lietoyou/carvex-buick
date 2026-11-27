@@ -213,6 +213,7 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
     @Synchronized fun update(delta:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean {
         // Validate even before a subscriber exists, so bad ranges are never cached.
         NowPlayingUpdate.fields(delta)
+        if(replaceMedia)artworkId=null
         val old=if(replaceMedia)NowPlayingUpdate.Track() else snapshot
         snapshot=NowPlayingUpdate.Track(delta.title?:old.title,delta.artist?:old.artist,delta.album?:old.album,
             delta.durationMs?:old.durationMs,delta.elapsedMs?:old.elapsedMs,delta.queueIndex?:old.queueIndex,

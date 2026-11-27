@@ -326,16 +326,16 @@ class SessionController(
                 if(action=="carlife_vehicle_music_info"){
                     val parsed=CarLifeMusicIntent.parse(intent)
                     if(card!=null){
-                        if(parsed!=null){
+                        val reportsImage=intent.hasExtra("cover")||intent.hasExtra("coverUrl")
+                        if(parsed!=null || reportsImage){
                             val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
                             val kind="address=${cover?.uri?.scheme ?: if(intent.getStringExtra("coverUrl").isNullOrBlank())"absent" else "unsupported"}"+
                                 " bitmap=${cover?.bitmap!=null} bytes=${cover?.data!=null}"
                             if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
-                            // The cover URL comes from the current MusicInfo; the Bitmap can still be
-                            // CarWith's cached image. Read a validated URI once per item, off Binder.
+                            // Pass both sources. MusicCard can display an embedded image while the URI loads.
                             val primary=if(cover?.uri!=null)cover.copy(bitmap=null,generation=0,data=null) else cover
                             val fallback=cover?.takeIf{it.uri!=null&&(it.bitmap!=null||it.data!=null)}?.copy(uri=null)
-                            card.update(parsed,primary,intent.hasExtra("cover")||intent.hasExtra("coverUrl"),
+                            card.update(parsed?:NowPlayingUpdate.Track(),primary,reportsImage,
                                 presentation=true,imageKey=cover?.uri?.toString(),fallback=fallback)
                         }
                         return

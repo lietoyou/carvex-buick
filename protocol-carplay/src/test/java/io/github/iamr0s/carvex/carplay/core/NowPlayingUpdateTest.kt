@@ -13,7 +13,7 @@ class NowPlayingUpdateTest {
         p.update(NowPlayingUpdate.Track(title="A"),true);assertTrue(p.announceArtwork(128))
         assertArrayEquals(IapWire.cstring("A"),item()[1]);assertArrayEquals(byteArrayOf(128.toByte()),item()[26])
         p.update(NowPlayingUpdate.Track(title="A"));assertNotNull(item()[26])
-        p.clearArtwork();p.update(NowPlayingUpdate.Track(title="B"),true);assertNull(item()[26])
+        p.update(NowPlayingUpdate.Track(title="B"),true);assertNull(item()[26])
         assertTrue(p.announceArtwork(129));assertArrayEquals(IapWire.cstring("B"),item()[1])
         p.command(0x5002,IapFields(emptyList()));assertFalse(p.announceArtwork(130))
         p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf())))))

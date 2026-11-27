@@ -44,7 +44,30 @@ class NowPlayingArtworkTest {
         p.art.update(null);p.art.update(cover.copyOf())
         assertEquals(listOf(128,129),p.ids)
         assertEquals(listOf(4,192,4),p.commands())
-        p.art.reply(129,1);assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),7),p.file.last())
+        assertArrayEquals(byteArrayOf(129.toByte(),4,0,0,0,0,0,0,0,0,0,2),p.file.last())
+        p.art.reply(129,1);assertArrayEquals(byteArrayOf(129.toByte(),192.toByte()),p.file.last())
+        p.art.reply(129,5);assertEquals(listOf(128,129,130),p.ids)
+        p.art.reply(130,1);assertArrayEquals(byteArrayOf(130.toByte(),192.toByte(),7),p.file.last())
+    }
+    @Test fun skipDropsQueuedOldArtAndLateRepliesNeverResurrectIt(){
+        val p=Peer();p.art.subscription(true);p.art.update(null);p.art.update(byteArrayOf(1))
+        p.art.update(null);p.art.reply(128,5);p.art.update(byteArrayOf(2));p.art.update(byteArrayOf(3))
+        assertEquals(listOf(4,2,4),p.commands());p.art.reply(129,1);p.art.reply(129,5)
+        p.art.reply(130,1);assertArrayEquals(byteArrayOf(130.toByte(),192.toByte(),3),p.file.last())
+    }
+    @Test fun emptyArtworkStaysEmptyUntilARealImageAndRejectionOrTimeoutDoesNotBlockIt(){
+        for(mode in listOf("accepted","rejected","timeout")){
+            val p=Peer();p.art.subscription(true);p.art.update(null)
+            if(mode=="accepted"){
+                p.art.reply(128,1);p.art.reply(128,5);assertFalse(p.art.pending())
+                p.art.update(byteArrayOf(9))
+            }else{
+                p.art.update(byteArrayOf(9))
+                if(mode=="rejected")p.art.reply(128,6) else {p.now=20_000_000_000L;p.art.tick()}
+            }
+            assertEquals(listOf(128,129),p.ids)
+            p.art.reply(129,1);assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),9),p.file.last())
+        }
     }
     @Test fun noSessionOrNoStartDoesNotRetryOnProgress(){
         val p=Peer();p.room=0;p.art.subscription(true);p.art.update(byteArrayOf(1));assertTrue(p.file.isEmpty())
