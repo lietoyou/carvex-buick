@@ -10,7 +10,8 @@ import kotlinx.coroutines.launch
 internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->ByteArray?,
     private val text:(Track,Boolean)->Unit,private val image:(ByteArray?)->Unit,
     private val log:(String)->Unit):AutoCloseable {
-    private data class Request<S>(val ticket:Long,val source:S,val fallback:S?,val hasAddress:Boolean)
+    private data class Request<S>(val ticket:Long,val source:S,val fallback:S?,val address:String?,
+        val previousBytes:ByteArray?,val previousAddress:String?)
     private var ticket=0L
     private var closed=false
     private var track=Track()
@@ -18,6 +19,10 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
     private var failedAt:Long?=null
     private var jpeg:ByteArray?=null
     private var incompatibleCover:ByteArray?=null
+    private var previousAddress:String?=null
+    private var fallbackSource:S?=null
+    private var carriedCredit:String?=null
+    private var staleLogged=false
     private var verifiedAddress=false
     private var hostTitle:String?=null
     private var coverKey:String?=null
@@ -27,17 +32,25 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
         for(job in jobs){
             if(!synchronized(this@MusicCard){!closed&&job.ticket==ticket})continue
             fun read(s:S)=try{encode(s)}catch(_:Exception){null}
+            fun previous(bytes:ByteArray?)=bytes!=null && job.previousBytes?.contentEquals(bytes)==true
             val primary=read(job.source)
-            val result=primary?:job.fallback?.let(::read)
+            val newAddress=job.address!=null && job.address!=job.previousAddress
+            val usablePrimary=primary?.takeUnless { previous(it) && !newAddress }
+            val fallback=if(usablePrimary==null)job.fallback?.let(::read) else null
+            val result=usablePrimary?:fallback?.takeUnless(::previous)
             synchronized(this@MusicCard){
                 if(!closed&&job.ticket==ticket){
-                    if(primary==null)failedAt=System.nanoTime()
-                    if(primary!=null && job.hasAddress)verifiedAddress=true
-                    if(result==null){log("Artwork input unreadable")}
-                    else if(jpeg?.contentEquals(result)!=true &&
-                        !((primary==null || !job.hasAddress) && incompatibleCover?.contentEquals(result)==true)){
+                    if(usablePrimary==null)failedAt=System.nanoTime()
+                    if(usablePrimary!=null && job.address!=null)verifiedAddress=true
+                    if(result==null){
+                        if(previous(primary)||previous(fallback)){
+                            if(!staleLogged)log("Artwork held item=$item reason=previous-item-bytes")
+                            staleLogged=true
+                        }else log("Artwork input unreadable")
+                    }else if(jpeg?.contentEquals(result)!=true){
                         jpeg=result
-                        log("Artwork source item=$item source=${if(primary==null)"fallback" else "primary"} bytes=${result.size} jpegHash="+
+                        val kind=when{usablePrimary==null->"fallback";job.address!=null->"address";else->"embedded"}
+                        log("Artwork source item=$item source=$kind bytes=${result.size} jpegHash="+
                             java.security.MessageDigest.getInstance("SHA-256").digest(result).take(6).joinToString(""){"%02x".format(it)})
                         image(result)
                     }
@@ -54,25 +67,28 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
         fun label(t:Track)=if(t.title!=null && t.artist!=null)"${t.title}-${t.artist}" else null
         val artistChanged=different(delta.artist,track.artist) &&
             delta.artist!=label(track) && track.artist!=label(delta)
+        // Duration may arrive one callback ahead of the credits and cached cover.
+        val creditCaughtUp=presentation && carriedCredit!=null && carriedCredit==track.artist &&
+            artistChanged && delta.durationMs!=null && delta.durationMs==track.durationMs
         val reason=when{
             different(delta.queueIndex,track.queueIndex)->"queue"
             different(delta.durationMs,track.durationMs)->"duration"
             different(delta.appName,track.appName)->"player"
-            artistChanged->"artist"
+            artistChanged && !creditCaughtUp->"artist"
             different(delta.album,track.album)->"album"
             !presentation && different(delta.title,hostTitle)->"host-title"
-            different(imageKey,coverKey)->"cover-address"
+            different(imageKey,coverKey) && jpeg!=null->"cover-address"
             else->null
         }
         val changed=reason!=null
         if(changed){
-            // A new album or cover address contradicts the old cached bitmap, but reading
-            // the current URI can confirm that two items legitimately share those bytes.
-            incompatibleCover=jpeg?.takeIf{different(delta.album,track.album)||different(imageKey,coverKey)}
+            if(jpeg!=null || coverKey!=null)previousAddress=coverKey
+            incompatibleCover=jpeg?:incompatibleCover
+            carriedCredit=track.artist?.takeIf{reason=="duration" && delta.artist==it}
             invalidate()
             hostTitle=null;coverKey=null
             track=Track()
-        }
+        }else if(creditCaughtUp)carriedCredit=null
         if(!presentation && delta.title!=null)hostTitle=delta.title
         if(changed||(item==0L&&delta.title!=null)){
             item++
@@ -86,12 +102,15 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
         // An image with no item identity cannot be safely attached to the last song.
         if(!reportsImage||delta.title.isNullOrBlank())return
         if(input==null || (verifiedAddress && imageKey==null))return
-        if(input!=source || (imageKey!=null && imageKey!=coverKey) || failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
-            failedAt=null;source=input;coverKey=imageKey?:coverKey;jobs.trySend(Request(++ticket,input,fallback,imageKey!=null))
+        if(input!=source || (imageKey!=null && imageKey!=coverKey) ||
+            (failedAt!=null && fallback!=null && fallback!=fallbackSource) ||
+            failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
+            failedAt=null;source=input;coverKey=imageKey?:coverKey;fallbackSource=fallback
+            jobs.trySend(Request(++ticket,input,fallback,imageKey,incompatibleCover,previousAddress))
         }
     }
-    private fun invalidate(){ticket++;source=null;failedAt=null;jpeg=null;verifiedAddress=false;image(null)}
-    @Synchronized fun noItem(){if(!closed){invalidate();track=Track();hostTitle=null;coverKey=null;incompatibleCover=null;text(Track(title="",artist="",album=""),true)}}
+    private fun invalidate(){ticket++;source=null;fallbackSource=null;failedAt=null;jpeg=null;staleLogged=false;verifiedAddress=false;image(null)}
+    @Synchronized fun noItem(){if(!closed){invalidate();track=Track();hostTitle=null;coverKey=null;incompatibleCover=null;previousAddress=null;carriedCredit=null;text(Track(title="",artist="",album=""),true)}}
     @Synchronized fun replay(){if(!closed){text(track,true);jpeg?.let(image)}}
     @Synchronized override fun close(){closed=true;ticket++;source=null;jpeg=null;jobs.cancel();worker.cancel()}
 }

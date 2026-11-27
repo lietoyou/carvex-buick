@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.app.Service
 import io.github.iamr0s.carvex.sessioncore.ProjectionRemote
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Deferred
 
 /** Implemented by the consuming Application. Library code does not initialize a DI container. */
 interface MixingServiceOwner {
@@ -28,7 +29,7 @@ interface MixingServiceSession : AutoCloseable {
     val active: Boolean
     val status: Flow<MixingSessionStatus>
     /** Includes application-specific connection preparation before starting the session. */
-    suspend fun start(useHostMedia: Boolean)
+    suspend fun start(useHostMedia: Boolean, nativeStart: Deferred<Unit>?)
     suspend fun disconnect()
     fun setVideoBitrate(value: Int)
     fun sendHostKey(code: Int)

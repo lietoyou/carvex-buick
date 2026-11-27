@@ -21,6 +21,7 @@ import io.github.iamr0s.carvex.sessioncore.Stage
 import io.github.iamr0s.carvex.sessioncore.progressText
 import io.github.iamr0s.carvex.ui.activity.MainActivity
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
@@ -52,7 +53,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
             MixingSessionStatus(state.progressText.ifBlank { state.stage.title }, state.stage == Stage.FAILED)
         }
 
-        override suspend fun start(useHostMedia: Boolean) {
+        override suspend fun start(useHostMedia: Boolean, nativeStart: Deferred<Unit>?) {
             val options = BridgeStore.options.value
             if (ShizukuBluetoothMac.needed(options.phoneMac) && ShizukuBluetoothMac.granted()) {
                 withContext(Dispatchers.IO) { ShizukuBluetoothMac.read() }?.let { mac ->
@@ -60,7 +61,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
                     log("entry", "Shizuku read local Bluetooth MAC: $mac")
                 }
             }
-            controller.start(useHostMedia)
+            controller.start(useHostMedia,nativeStart)
         }
 
         override suspend fun disconnect() = controller.disconnect()

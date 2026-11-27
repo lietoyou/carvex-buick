@@ -9,6 +9,45 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.*
 
 class MusicCardTest {
+    @Test(timeout=6000) fun durationBeforeArtistAndBitmapDoesNotPublishThePreviousCover() {
+        val images=LinkedBlockingQueue<Int>()
+        val held=CountDownLatch(1)
+        val changes=mutableListOf<Boolean>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {_,replace->changes+=replace},{images.add(it?.single()?.toInt()?:-1)},
+            {if("previous-item-bytes" in it)held.countDown()}).use{card->
+            fun report(artist:String,duration:Long,bitmap:Int) =
+                card.update(Track(title="display line",artist=artist,durationMs=duration),bitmap,true,presentation=true)
+            report("A",85081,1)
+            assertEquals(1,images.poll(2,TimeUnit.SECONDS))
+            report("A",262866,1)
+            assertTrue(held.await(2,TimeUnit.SECONDS))
+            assertEquals(-1,images.poll())
+            report("B",262866,1)
+            report("B",262866,2)
+            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
+            assertEquals(listOf(false,true,false,false),changes)
+            assertTrue(images.isEmpty())
+        }
+    }
+
+    @Test(timeout=6000) fun stableAddressReturningPreviousJpegCanYieldToNewBitmap() {
+        val images=LinkedBlockingQueue<Int>()
+        val held=CountDownLatch(1)
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {_,_->},{images.add(it?.single()?.toInt()?:-1)},
+            {if("previous-item-bytes" in it)held.countDown()}).use{card->
+            fun song(name:String,bitmap:Int)=card.update(Track(title=name),1,true,imageKey="current",fallback=bitmap)
+            song("A",1)
+            assertEquals(1,images.poll(2,TimeUnit.SECONDS))
+            song("B",1)
+            assertTrue(held.await(2,TimeUnit.SECONDS))
+            assertEquals(-1,images.poll())
+            song("B",2)
+            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
+            assertTrue(images.isEmpty())
+        }
+    }
     @Test(timeout=6000) fun lyricHeadersBindArtworkToSongNotEachDisplayLine(){
         val images=LinkedBlockingQueue<Int>();val text=mutableListOf<Pair<String?,Boolean>>()
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},

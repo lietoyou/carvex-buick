@@ -83,7 +83,7 @@ class SessionController(
     private val timer=Executors.newSingleThreadScheduledExecutor{r->Thread(r,"session-deadline").apply{isDaemon=true}}
     @Volatile private var disconnecting=false
     override val active:Boolean get()=disconnecting||job?.isActive==true
-    override fun start(fromHost:Boolean) {
+    override fun start(fromHost:Boolean,nativeStart:Deferred<Unit>?) {
         if(active)return
         val options=BridgeStore.options.value
         if(!options.experiment){reject("首次使用请在设置中了解并启用实验认证模式");return}
@@ -102,7 +102,7 @@ class SessionController(
                 if(attempt<Int.MAX_VALUE)attempt++
                 if(!isActive)break
                 val id=BridgeStore.begin(attempt)
-                try { attempt(id,options,fromHost,wifiRequest);break }
+                try { attempt(id,options,fromHost,wifiRequest,nativeStart);break }
                 catch(t:kotlinx.coroutines.CancellationException){throw t}
                 catch(t:Exception){
                     currentCoroutineContext().ensureActive()
@@ -135,7 +135,7 @@ class SessionController(
         catch(t:Throwable){BridgeStore.log(id,"Local display unavailable: "+t.javaClass.simpleName+" "+(t.message?:""));null}
     }
     private fun reject(s:String){val id=BridgeStore.begin(0);BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail=s,error=s)};BridgeStore.log(id,s)}
-    private suspend fun attempt(id:String,o:Options,fromHost:Boolean,wifiRequest:VehicleWifiRequest?):Unit=withContext(Dispatchers.IO) {
+    private suspend fun attempt(id:String,o:Options,fromHost:Boolean,wifiRequest:VehicleWifiRequest?,nativeStart:Deferred<Unit>?):Unit=withContext(Dispatchers.IO) {
         val r=Resources{trace->
             BridgeStore.log(id,"Resource close type="+trace.type+" elapsedMs="+trace.elapsedMs+" error="+trace.error)
         }
@@ -855,6 +855,13 @@ class SessionController(
                 BridgeStore.update(id){it.copy(receiverAudioEntries=air.receiverAudio.size)}
                 display
             }){display->
+                if(display!=null && nativeStart!=null){
+                    if(!nativeStart.isCompleted){
+                        BridgeStore.update(id){it.copy(detail="车机视频通道已建立，等待 CarWith 发起投屏")}
+                        BridgeStore.log(id,"Video RECORD accepted; waiting for native CarWith start before Surface handoff")
+                    }
+                    awaitNativeProjection(nativeStart,failed)
+                }
                 BridgeStore.log(id,if(display!=null)"Receiver video RECORD accepted; attaching host media"
                     else "Receiver control ready without display; attaching host for audio only")
                 phase(Stage.SETUP,12000){attachHostMedia()}

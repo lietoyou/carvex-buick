@@ -17,6 +17,7 @@ class CarlifeConnectService:Service() {
     private val binder=Binder()
     private var disconnectJob:Job?=null
     private var sessionJob:Job?=null
+    private var pendingNativeStart:CompletableDeferred<Unit>?=null
     private var hostLease:ServiceConnection?=null
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     override fun onCreate(){
@@ -59,16 +60,20 @@ class CarlifeConnectService:Service() {
         val missing=delegate.missingPermissions()
         if(missing.isNotEmpty()){delegate.log("entry","Required permission missing: "+missing.joinToString());stopSelf(startId);return START_NOT_STICKY}
         try{startForeground(1,notification("准备连接"))}catch(t:Exception){delegate.log("entry","Foreground start failed "+t.javaClass.simpleName);stopSelf(startId);return START_NOT_STICKY}
+        if(entry==MixingBrand.Entry.HOST && pendingNativeStart?.complete(Unit)==true)
+            delegate.log("entry","Native host start received for current manual connection")
         if(!controller.active&&sessionJob?.isActive!=true)startSession(entry)
         return START_NOT_STICKY
     }
     /** The application owns preparation and session implementation; the service owns their lifetime. */
     private fun startSession(entry:MixingBrand.Entry){
+        val nativeStart=if(entry==MixingBrand.Entry.MANUAL_WITH_HOST)CompletableDeferred<Unit>() else null
+        pendingNativeStart=nativeStart
         sessionJob=scope.launch{
             try {
                 delegate.log("entry","Session entry=$entry")
                 if(delegate.brand.needsHostLease)retainNativeHost()
-                controller.start(entry.useHostMedia)
+                controller.start(entry.useHostMedia,nativeStart)
                 controller.status.distinctUntilChanged().first{status->
                     getSystemService(NotificationManager::class.java).notify(1,notification(status.text))
                     status.failed
@@ -79,6 +84,9 @@ class CarlifeConnectService:Service() {
                 releaseNativeHost()
                 delegate.entryFailed("Session start failed: "+(t.message?:t.javaClass.simpleName))
                 stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
+            }finally{
+                if(pendingNativeStart===nativeStart)pendingNativeStart=null
+                nativeStart?.cancel()
             }
         }
     }

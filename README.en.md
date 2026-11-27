@@ -59,6 +59,8 @@ Vehicle operation is unverified. The package ID is unchanged; do not uninstall a
 
 On Xiaomi v0.9.32, Devices > Keys / Touch becomes available after the first CarWith projection frame is written. The pad maps to the CarWith input canvas, excluding wallpaper. Taps, swipes and two-finger pinches go to the host; zoom depends on the projected page. Home and media buttons control CarWith, while Back exits the remote. Commands do not carry over to another projection.
 
+On Xiaomi v0.9.33 the Bluetooth button still starts the handshake. After the receiver accepts video, the app hands off projection when CarWith sends its start request for this connection. The app reports a timeout after 15 seconds. On a track change, text updates immediately. A JPEG identical to the previous track is held until a different image arrives or a new cover address confirms shared artwork. Credits that follow a duration change can complete the same transition. Vehicle verification is pending.
+
 ## Why this exists
 
 The era seems to open wider and close tighter at the same time. Each vendor turns its protocol into a fence and its ecosystem into a rope, claiming openness while enclosing territory; users are lifted high and then discarded when no longer useful.

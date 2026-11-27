@@ -2,10 +2,40 @@ package io.github.iamr0s.carvex.session
 
 import java.io.IOException
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import org.junit.Assert.*
 import org.junit.Test
 
 class HostMediaOrderTest {
+    @Test fun manualBootstrapRetainsEarlyOrLateNativeEntryBeforeVideoAttachment() = runBlocking {
+        for(early in listOf(true,false)){
+            val start=CompletableDeferred<Unit>()
+            val failed=CompletableDeferred<Throwable>()
+            if(early)start.complete(Unit)
+            val calls=mutableListOf<String>()
+            val session=async(start=CoroutineStart.UNDISPATCHED){
+                HostMediaOrder.AFTER_RECEIVER.prepareReceiver({ calls+="RECORD"; 1 }){
+                    awaitNativeProjection(start,failed)
+                    calls+="host"
+                }
+            }
+            if(!early){assertEquals(listOf("RECORD"),calls);start.complete(Unit)}
+            session.await()
+            assertEquals(listOf("RECORD","host"),calls)
+        }
+    }
+
+    @Test fun missingEntryAndLostTransportExitWithoutSurfaceHandoff() {
+        val start=CompletableDeferred<Unit>()
+        val failed=CompletableDeferred<Throwable>()
+        assertThrows(IllegalStateException::class.java){runBlocking{awaitNativeProjection(start,failed,1)}}
+        val cause=IOException("lost transport")
+        failed.complete(cause)
+        val reported=assertThrows(IOException::class.java){runBlocking{awaitNativeProjection(start,failed)}}
+        assertTrue(generateSequence<Throwable>(reported){it.cause}.any{it===cause})
+    }
     @Test fun nativeHostMediaAttachesOnceAfterRecord() = runBlocking {
         val calls = mutableListOf<String>()
         val order = HostMediaOrder.forEntry(true, false)

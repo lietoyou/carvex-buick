@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.sessioncore.ProjectionRemote
+import kotlinx.coroutines.Deferred
 
 /**
  * 编排层对 `:app` 的唯一接口。
@@ -14,7 +15,7 @@ interface CastSession {
     val active: Boolean
 
     /** `fromHost` selects host-provided media, also for an app-initiated session with a bound host. */
-    fun start(fromHost: Boolean = false)
+    fun start(fromHost: Boolean = false, nativeStart: Deferred<Unit>? = null)
 
     /** 主动断开；失败不抛异常，状态通过 `BridgeStore` 广播。 */
     suspend fun disconnect()
