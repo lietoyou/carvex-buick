@@ -328,15 +328,19 @@ class SessionController(
                     if(card!=null){
                         val reportsImage=intent.hasExtra("cover")||intent.hasExtra("coverUrl")
                         if(parsed!=null || reportsImage){
-                            val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
-                            val kind="address=${cover?.uri?.scheme ?: if(intent.getStringExtra("coverUrl").isNullOrBlank())"absent" else "unsupported"}"+
-                                " bitmap=${cover?.bitmap!=null} bytes=${cover?.data!=null}"
-                            if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
-                            // Pass both sources. MusicCard can display an embedded image while the URI loads.
-                            val primary=if(cover?.uri!=null)cover.copy(bitmap=null,generation=0,data=null) else cover
-                            val fallback=cover?.takeIf{it.uri!=null&&(it.bitmap!=null||it.data!=null)}?.copy(uri=null)
-                            card.update(parsed?:NowPlayingUpdate.Track(),primary,reportsImage,
-                                presentation=true,imageKey=cover?.uri?.toString(),fallback=fallback)
+                            fun readArtwork():MusicCard.Artwork<CarWithCover>? {
+                                val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
+                                val kind="address=${cover?.uri?.scheme ?: if(intent.getStringExtra("coverUrl").isNullOrBlank())"absent" else "unsupported"}"+
+                                    " bitmap=${cover?.bitmap!=null} bytes=${cover?.data!=null}"
+                                if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
+                                return cover?.let{
+                                    val primary=if(it.uri!=null)it.copy(bitmap=null,generation=0,data=null) else it
+                                    val fallback=it.takeIf{c->c.uri!=null&&(c.bitmap!=null||c.data!=null)}?.copy(uri=null)
+                                    MusicCard.Artwork(primary,it.uri?.toString(),fallback)
+                                }
+                            }
+                            card.update(parsed?:NowPlayingUpdate.Track(),presentation=true,
+                                artwork=if(reportsImage)::readArtwork else null)
                         }
                         return
                     }

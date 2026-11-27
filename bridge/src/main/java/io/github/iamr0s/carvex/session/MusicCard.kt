@@ -10,59 +10,61 @@ import kotlinx.coroutines.launch
 internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->ByteArray?,
     private val text:(Track,Boolean)->Unit,private val image:(ByteArray?)->Unit,
     private val log:(String)->Unit):AutoCloseable {
-    private data class Request<S>(val ticket:Long,val source:S,val fallback:S?,val address:String?,val embeddedChanged:Boolean)
+    data class Artwork<S>(val source:S,val address:String?=null,val fallback:S?=null)
+    private data class Request<S>(val ticket:Long,val artwork:Artwork<S>)
     private var ticket=0L
     private var closed=false
     private var track=Track()
-    private var source:S?=null
+    private var lastInput:Artwork<S>?=null
     private var failedAt:Long?=null
     private var jpeg:ByteArray?=null
     private var cleared=false
-    private var fallbackSource:S?=null
     private var carriedCredit:String?=null
     private var carriedAlbum:String?=null
     private var hostTitle:String?=null
-    private var coverKey:String?=null
     private var item=0L
     private val jobs=Channel<Request<S>>(Channel.CONFLATED)
     private val worker=scope.launch(Dispatchers.IO){
         for(job in jobs){
-            if(!synchronized(this@MusicCard){!closed&&job.ticket==ticket})continue
+            if(!awaiting(job.ticket))continue
             fun read(s:S)=try{encode(s)}catch(_:Exception){null}
-            val embedded=job.fallback?.let(::read)
-            if(embedded!=null){
-                publish(job.ticket,embedded,"embedded")
-                if(job.embeddedChanged)continue
-            }
-            if(!synchronized(this@MusicCard){!closed&&job.ticket==ticket})continue
-            val primary=read(job.source)
+            val input=job.artwork
+            val primary=read(input.source)
             if(primary!=null){
-                publish(job.ticket,primary,if(job.address!=null)"address" else "embedded")
-            }else synchronized(this@MusicCard){
-                if(!closed && job.ticket==ticket){
-                    failedAt=System.nanoTime()
-                    if(embedded==null)log("Artwork input unreadable")
-                }
+                publish(job.ticket,primary,if(input.address!=null)"address" else "embedded")
+                continue
+            }
+            if(!awaiting(job.ticket))continue
+            val fallback=synchronized(this@MusicCard){
+                lastInput?.takeIf{it.address==input.address && it.source==input.source}?.fallback ?: input.fallback
+            }?.let(::read)
+            if(fallback!=null)publish(job.ticket,fallback,"embedded")
+            else synchronized(this@MusicCard){
+                if(awaiting(job.ticket)){failedAt=System.nanoTime();log("Artwork input unreadable")}
             }
         }
     }
+    @Synchronized private fun awaiting(request:Long)=!closed && request==ticket && jpeg==null
     @Synchronized private fun publish(ticket:Long,bytes:ByteArray,kind:String){
-        if(closed || ticket!=this.ticket || jpeg?.contentEquals(bytes)==true)return
+        if(!awaiting(ticket))return
         jpeg=bytes
+        lastInput=null
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
         val hash=digest.take(6).joinToString(""){"%02x".format(it)}
         log("Artwork source item=$item source=$kind bytes=${bytes.size} jpegHash=$hash")
         image(bytes)
     }
-    @Synchronized fun update(delta:Track,input:S?=null,reportsImage:Boolean=false,
-        presentation:Boolean=false,imageKey:String?=null,fallback:S?=null){
+    @Synchronized fun update(delta:Track,presentation:Boolean=false,artwork:(()->Artwork<S>?)?=null){
         if(closed)return
         fun <T> different(a:T?,b:T?)=a!=null&&b!=null&&a!=b
         // The vehicle Intent's song is a display line, not a track identifier. CarWith can
         // also alternate plain credits with exactly "title-artist" on entry/exit from lyrics.
-        fun label(t:Track)=if(t.title!=null && t.artist!=null)"${t.title}-${t.artist}" else null
+        fun matchesCredit(credit:String?,title:String?,artist:String?)=
+            credit!=null && title!=null && artist!=null && (credit=="$title-$artist" || credit=="$title - $artist")
+        val hostCreditMatches=matchesCredit(track.artist,delta.title,delta.artist)
         val artistChanged=different(delta.artist,track.artist) &&
-            delta.artist!=label(track) && track.artist!=label(delta)
+            !matchesCredit(delta.artist,track.title,track.artist) &&
+            !matchesCredit(delta.artist,hostTitle,track.artist) && !hostCreditMatches
         // Duration may arrive one callback ahead of the credits and cached cover.
         val creditCaughtUp=presentation && carriedCredit!=null && carriedCredit==track.artist &&
             artistChanged && delta.durationMs!=null && delta.durationMs==track.durationMs
@@ -82,39 +84,48 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
             carriedCredit=track.artist?.takeIf{reason=="duration" && delta.artist==it}
             carriedAlbum=track.album?.takeIf{reason=="duration" && delta.album==it}
             invalidate()
-            hostTitle=null;coverKey=null
+            hostTitle=null
             track=Track()
         }else{
             if(creditCaughtUp)carriedCredit=null
             if(albumCaughtUp)carriedAlbum=null
         }
+        val sameHostTitle=!presentation && !changed && delta.title!=null &&
+            (delta.title==hostTitle || hostCreditMatches)
         if(!presentation && delta.title!=null)hostTitle=delta.title
         if(changed||(item==0L&&delta.title!=null)){
             item++
-            log("Artwork item=$item reason=${reason?:"initial"} queue=${delta.queueIndex?:"?"} durationMs=${delta.durationMs?:"?"} reportsImage=$reportsImage")
+            log("Artwork item=$item reason=${reason?:"initial"} queue=${delta.queueIndex?:"?"} durationMs=${delta.durationMs?:"?"} reportsImage=${artwork!=null}")
         }
-        track=track.copy(title=delta.title?:track.title,artist=delta.artist?:track.artist,
-            album=delta.album?:track.album,durationMs=delta.durationMs?:track.durationMs,
-            elapsedMs=delta.elapsedMs?:track.elapsedMs,appName=delta.appName?:track.appName,
-            queueIndex=delta.queueIndex?:track.queueIndex,queueCount=delta.queueCount?:track.queueCount)
-        text(delta,changed)
+        // In lyrics mode title is the live display line; the stable song credit is separate.
+        val outgoing=delta.copy(
+            title=delta.title?.takeUnless{sameHostTitle || it==track.title},
+            artist=delta.artist?.takeUnless{it==track.artist || (sameHostTitle && hostCreditMatches)},
+            album=delta.album?.takeUnless{it==track.album},
+            durationMs=delta.durationMs?.takeUnless{it==track.durationMs},
+            appName=delta.appName?.takeUnless{it==track.appName},
+            queueIndex=delta.queueIndex?.takeUnless{it==track.queueIndex},
+            queueCount=delta.queueCount?.takeUnless{it==track.queueCount})
+        track=track.copy(title=outgoing.title?:track.title,artist=outgoing.artist?:track.artist,
+            album=outgoing.album?:track.album,durationMs=outgoing.durationMs?:track.durationMs,
+            elapsedMs=outgoing.elapsedMs?:track.elapsedMs,appName=outgoing.appName?:track.appName,
+            queueIndex=outgoing.queueIndex?:track.queueIndex,queueCount=outgoing.queueCount?:track.queueCount)
+        if(changed || outgoing!=Track())text(outgoing,changed)
         if(changed)image(null)
-        // Separate artwork-only callbacks apply to the current item, never to an empty session.
-        if(!reportsImage||track.title.isNullOrBlank())return
-        if(input==null)return
-        val newEmbedded=fallback!=null && fallback!=fallbackSource && input==source && imageKey==coverKey
-        if(input!=source || imageKey!=coverKey || newEmbedded ||
-            failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
-            failedAt=null;source=input;coverKey=imageKey;fallbackSource=fallback
-            jobs.trySend(Request(++ticket,input,fallback,imageKey,newEmbedded))
+        if(jpeg!=null || track.title.isNullOrBlank())return
+        val input=artwork?.invoke()?:return
+        if(input!=lastInput || failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
+            failedAt=null
+            lastInput=input
+            jobs.trySend(Request(ticket,input))
         }
     }
-    private fun invalidate(){ticket++;source=null;fallbackSource=null;failedAt=null;jpeg=null;cleared=true}
+    private fun invalidate(){ticket++;lastInput=null;failedAt=null;jpeg=null;cleared=true}
     @Synchronized fun noItem(){if(!closed){
         if(cleared && track==Track())return
-        invalidate();track=Track();hostTitle=null;coverKey=null;carriedCredit=null;carriedAlbum=null
+        invalidate();track=Track();hostTitle=null;carriedCredit=null;carriedAlbum=null
         text(Track(title="",artist="",album=""),true);image(null)
     }}
     @Synchronized fun replay(){if(!closed){text(track,true);if(jpeg!=null||cleared)image(jpeg)}}
-    @Synchronized override fun close(){closed=true;ticket++;source=null;jpeg=null;jobs.cancel();worker.cancel()}
+    @Synchronized override fun close(){closed=true;ticket++;lastInput=null;jpeg=null;jobs.cancel();worker.cancel()}
 }

@@ -16,18 +16,19 @@ internal object CarLifeMusicIntent {
         val json = intent.getStringExtra("params")?.let { raw ->
             runCatching { JSONObject(raw) }.getOrNull()
         }
-        val extras = intent.extras?.let { bundle ->
-            bundle.keySet().associateWith { key -> bundle.get(key) }
-        }.orEmpty()
-        return parsePayload(intent.action, extras, json)
+        val extras = intent.extras
+        return parsePayload(intent.action, { key -> extras?.get(key) }, json)
     }
 
     internal fun parsePayload(action: String?, values: Map<String, Any?>,
-                              json: JSONObject? = null): NowPlayingUpdate.Track? {
+                              json: JSONObject? = null) = parsePayload(action, values::get, json)
+
+    private fun parsePayload(action: String?, valueFor: (String) -> Any?,
+                             json: JSONObject?): NowPlayingUpdate.Track? {
         if (action != ACTION) return null
         fun string(vararg names: String): String? {
             for (name in names) {
-                val direct = values[name]
+                val direct = valueFor(name)
                 if (direct is String) return direct
                 val nested = json?.takeIf { it.has(name) && !it.isNull(name) }?.optString(name)
                 if (nested != null) return nested
@@ -36,7 +37,7 @@ internal object CarLifeMusicIntent {
         }
         fun number(vararg names: String): Long? {
             for (name in names) {
-                val value = when (val direct = values[name]) {
+                val value = when (val direct = valueFor(name)) {
                     is Number -> direct.toLong()
                     is String -> direct.toLongOrNull()
                     else -> null

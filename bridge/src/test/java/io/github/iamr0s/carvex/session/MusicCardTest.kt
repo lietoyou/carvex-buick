@@ -9,6 +9,10 @@ import java.io.ByteArrayInputStream
 import java.util.concurrent.*
 
 class MusicCardTest {
+    private fun <S:Any> MusicCard<S>.update(delta:Track,input:S?,reportsImage:Boolean,
+        presentation:Boolean=false,imageKey:String?=null,fallback:S?=null){
+        update(delta,presentation,if(reportsImage) ({ input?.let{MusicCard.Artwork(it,imageKey,fallback)} }) else null)
+    }
     @Test(timeout=6000) fun automaticAdvanceRefreshesEarlierBitmapAndLateAlbumDoesNotClearAgain(){
         val images=LinkedBlockingQueue<Int>()
         val changes=mutableListOf<Boolean>()
@@ -18,12 +22,12 @@ class MusicCardTest {
             fun report(duration:Long,album:String,cover:Int)=card.update(
                 Track(title="display",artist="credit",album=album,durationMs=duration),cover,true,presentation=true)
             report(1000,"old",1);assertEquals(1,images.poll(2,TimeUnit.SECONDS))
-            report(1000,"old",2);assertEquals(2,images.poll(2,TimeUnit.SECONDS))
+            report(1000,"old",2);assertTrue(images.isEmpty())
             report(2000,"old",1)
             assertEquals(-1,images.poll())
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
-            report(2000,"new",3);assertEquals(3,images.poll(2,TimeUnit.SECONDS))
-            assertEquals(listOf(false,false,true,false),changes)
+            report(2000,"new",3)
+            assertEquals(listOf(false,true,false),changes)
             assertTrue(images.isEmpty())
         }
     }
@@ -42,13 +46,12 @@ class MusicCardTest {
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             report("B",262866,1)
             report("B",262866,2)
-            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
-            assertEquals(listOf(false,true,false,false),changes)
+            assertEquals(listOf(false,true,false),changes)
             assertTrue(images.isEmpty())
         }
     }
 
-    @Test(timeout=6000) fun stableAddressReturningPreviousJpegCanYieldToNewBitmap() {
+    @Test(timeout=6000) fun sharedAlbumAddressIsReadAgainThenHeldAcrossLyrics() {
         val images=LinkedBlockingQueue<Int>()
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
             {_,_->},{images.add(it?.single()?.toInt()?:-1)},
@@ -60,7 +63,6 @@ class MusicCardTest {
             assertEquals(-1,images.poll())
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             song("B",2)
-            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
             assertTrue(images.isEmpty())
         }
     }
@@ -78,18 +80,20 @@ class MusicCardTest {
             card.update(Track(title="Song B - Singer",artist="Song B-Singer"),2,true,presentation=true)
             assertEquals(2,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="another line",artist="Song B-Singer"),3,true,presentation=true)
-            assertEquals(3,images.poll(2,TimeUnit.SECONDS))
+            assertEquals("another line" to false,text.last());assertTrue(images.isEmpty())
         }
     }
-    @Test(timeout=6000) fun joiningMidLyricsDoesNotReofferIdenticalJpegsOrDropText(){
+    @Test(timeout=6000) fun joiningMidLyricsReadsCoverOnceAndForwardsEveryNewLine(){
         val images=LinkedBlockingQueue<Int>();val text=mutableListOf<Pair<String?,Boolean>>()
+        var reads=0
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(if(it==99) 2 else 1)},
             {t,r->text.add(t.title to r)},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
-            fun line(n:Int,art:Int?)=card.update(Track(title="line$n",artist="credit",durationMs=238520),
-                art,true,presentation=true)
+            fun line(n:Int,art:Int?)=card.update(Track(title="line$n",artist="credit",durationMs=238520),presentation=true){
+                reads++;art?.let{MusicCard.Artwork(it)}
+            }
             line(0,1);assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             repeat(17){line(it+1,it+2)};line(18,null);line(19,99)
-            assertEquals(2,images.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
+            assertEquals(1,reads);assertTrue(images.isEmpty())
             assertEquals((0..19).map{"line$it" to false},text)
         }
     }
@@ -100,10 +104,10 @@ class MusicCardTest {
             card.update(Track(title="A",album="one"),1,true,presentation=true)
             assertEquals(1,images.poll(2,TimeUnit.SECONDS));assertEquals(1,decoded.poll())
             card.update(Track(title="B",album="two"),-1,true,presentation=true,imageKey="b",fallback=1)
-            assertEquals(-1,images.poll());assertEquals(1,decoded.poll(2,TimeUnit.SECONDS));assertEquals(-1,decoded.poll(2,TimeUnit.SECONDS))
+            assertEquals(-1,images.poll());assertEquals(-1,decoded.poll(2,TimeUnit.SECONDS));assertEquals(1,decoded.poll(2,TimeUnit.SECONDS))
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="B",album="two"),1,true,presentation=true,imageKey="b")
-            assertEquals(1,decoded.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
+            assertTrue(decoded.isEmpty());assertTrue(images.isEmpty())
         }
     }
     @Test(timeout=6000) fun aHyphenInOrdinaryArtistIsNotALyricIdentity(){
@@ -112,6 +116,23 @@ class MusicCardTest {
             {_,_->},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
             card.update(Track(title="A",artist="A-Band"),1,true);assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="B",artist="A-Band"));assertEquals(-1,images.poll())
+        }
+    }
+    @Test fun partialArtistAndSpacedLyricsCreditKeepOneItem(){
+        val updates=mutableListOf<Pair<Track,Boolean>>()
+        MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {t,changed->updates+=t to changed},{error("unexpected artwork reset")},{}).use{card->
+            card.update(Track(title="Song"))
+            card.update(Track(artist="Artist"))
+            assertEquals(Track(artist="Artist") to false,updates.last())
+            card.update(Track(title="first line"),presentation=true)
+            card.update(Track(title="second line",artist="Song - Artist"),presentation=true)
+            val count=updates.size
+            card.update(Track(title="Song",artist="Artist"))
+            assertEquals(count,updates.size)
+            card.update(Track(title="third line",artist="Song - Artist"),presentation=true)
+            assertEquals(Track(title="third line") to false,updates.last())
+            assertTrue(updates.none{it.second})
         }
     }
     @Test(timeout=6000) fun lateAAfterBandCAndProgressNeverBecomesCsArtwork(){
@@ -153,21 +174,30 @@ class MusicCardTest {
             card.update(Track(elapsedMs=200));assertTrue(images.isEmpty())
             card.update(Track(),7,true);assertEquals(7,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="lyric"),8,true,presentation=true,imageKey="art2")
-            assertEquals(8,images.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
+            assertTrue(images.isEmpty())
         }
     }
-    @Test(timeout=6000) fun embeddedCoverDoesNotWaitForRemoteCover(){
+    @Test(timeout=6000) fun lyricsContinueWhileAddressResolvesAndPreviousBitmapIsNeverOffered(){
         val reading=CountDownLatch(1);val release=CountDownLatch(1);val images=LinkedBlockingQueue<Int>()
+        val updates=mutableListOf<Track>()
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{
             if(it==9){reading.countDown();release.await(2,TimeUnit.SECONDS)}
             byteArrayOf(it.toByte())
-        },{_,_->},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
+        },{t,_->updates+=t},{images.add(it?.single()?.toInt()?:-1)},{}).use{card->
             card.update(Track(title="A"),3,true)
             assertEquals(3,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="B"),9,true,imageKey="b",fallback=3)
             assertEquals(-1,images.poll());assertTrue(reading.await(2,TimeUnit.SECONDS))
-            assertEquals(3,images.poll());release.countDown()
+            card.update(Track(title="lyric",artist="B-Singer"),9,true,presentation=true,imageKey="b",fallback=4)
+            assertEquals("lyric",updates.last().title);assertTrue(images.isEmpty());release.countDown()
             assertEquals(9,images.poll(2,TimeUnit.SECONDS))
+            card.update(Track(title="next lyric",artist="B-Singer"),presentation=true){error("cover already selected")}
+            assertEquals(Track(title="next lyric"),updates.last())
+            val count=updates.size
+            card.update(Track(title="B",artist="Singer"))
+            assertEquals(count,updates.size)
+            card.replay()
+            assertEquals("next lyric",updates.last().title);assertEquals(9,images.poll())
         }
     }
     @Test fun boundedSourcesAndRestrictedNetworkFallback(){
