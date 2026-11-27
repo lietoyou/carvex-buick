@@ -1,4 +1,10 @@
-# CarVeX
+# carvex-buick
+
+面向别克无线 CarPlay 车机的小米 CarWith 投屏桥接应用。它将 CarWith 的画面和音频送到车机，支持自定义投屏画布、音乐与导航卡片，以及触摸和媒体按键回传。
+
+本项目是基于 [CarVeX](https://github.com/iamr0s/carvex-android) 的非官方分支，沿用 [GPLv3](LICENSE)。首个公开版本为小米版 `v0.9.34`（2026-11-27）。[下载 APK](../../releases/tag/v0.9.34) · [English](README.en.md)
+
+**音频初定版：小米 v0.9.23**（versionCode `20041`，构建提交 `6eb3526`，2026-11-26）。默认使用配置：在 **CarWith** 中开启「音频融合」。音乐、导航播报和小爱回答由 CarWith 混入分类 `1`，App 不再拆分，统一以 `PCM16` 通过 CarPlay 的 `100/media` 播放。实车已听到音乐，日志记录为 `PCM16 / 48 kHz / 双声道`。这里的「所有音频」指混合播放，不包括车机麦克风回传或蜂窝电话。
 
 **BOX OFF 小米移植版**：以 GitHub 上游 `aa7b750` 和原包 `8.1.1-carplay.C+modes3`（SHA-256
 `f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`）为基线。编译不读取旧 APK，不使用其他本地 CarVex 分支。
@@ -46,7 +52,7 @@ APK 仍为 `com.baidu.carlife.xiaomi`，不能与原包并装；在备用手机�
 
 [中文](README.md) | [English](README.en.md)
 
-[![Android signed APK](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml/badge.svg)](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml)
+[![Android signed APK](https://github.com/lietoyou/carvex-buick/actions/workflows/android.yml/badge.svg)](https://github.com/lietoyou/carvex-buick/actions/workflows/android.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 > 面向多协议车机互联的 Android 实现；CarPlay 是当前首个按 iPhone 固件复现的协议。

@@ -246,9 +246,8 @@ jobs:
   # 汇总：把五个 job 的 APK 合到一处，按 flavor 打 zip、算校验和、拼元数据、发预发布版本。
   publish:
     needs: [protocol-tests, apk]
-    # 只在 push 到 main / 手动触发时发布：PR（尤其来自 fork 的 PR）拿不到 contents: write，
-    # 无条件创建 release 会让每个 PR 都红。PR 仍然会跑测试、lint 与打包，只是不发版。
-    if: github.event_name != 'pull_request'
+    # 主分支推送运行验证；在 Actions 中手动运行时发布多品牌实验包。
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:

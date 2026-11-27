@@ -1,4 +1,10 @@
-# CarVeX
+# carvex-buick
+
+An Android bridge that brings Xiaomi CarWith video and audio to Buick head units over wireless CarPlay. It supports a configurable projection canvas, music and navigation cards, and touch and media controls.
+
+This unofficial fork of [CarVeX](https://github.com/iamr0s/carvex-android) continues under [GPLv3](LICENSE). The first public Xiaomi build is `v0.9.34` (2026-11-27). [Download the APK](../../releases/tag/v0.9.34) · [中文](README.md)
+
+**Provisional audio baseline: Xiaomi v0.9.23** (versionCode `20041`, build commit `6eb3526`, 2026-11-26). The baseline assumes audio mixing is enabled in **CarWith**. CarWith mixes music, navigation prompts and assistant replies into category `1`; the bridge sends that mix as `PCM16` on CarPlay `100/media` without separating it again. Music was audible in the test vehicle, and its log recorded `PCM16 / 48 kHz / stereo`. This baseline covers mixed playback, not microphone input or cellular calls.
 
 **BOX OFF Xiaomi port**: based on upstream `aa7b750` and the `8.1.1-carplay.C+modes3` reference APK
 (SHA-256 `f7a2ffed8dcfbad6125a6bae3712392a1e7f8379b638db58abecba7f2edff0a8`). Building does not require the original APK.
@@ -47,7 +53,7 @@ Vehicle operation is unverified. The package ID is unchanged; do not uninstall a
 
 [中文](README.md) | English
 
-[![Android signed APK](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml/badge.svg)](https://github.com/iamr0s/carvex-android/actions/workflows/android.yml)
+[![Android signed APK](https://github.com/lietoyou/carvex-buick/actions/workflows/android.yml/badge.svg)](https://github.com/lietoyou/carvex-buick/actions/workflows/android.yml)
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](LICENSE)
 
 > An Android implementation of multi-protocol vehicle connectivity; CarPlay is the first
