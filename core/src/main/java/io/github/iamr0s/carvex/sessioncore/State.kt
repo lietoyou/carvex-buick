@@ -134,6 +134,9 @@ object BridgeStore {
     private val optionState=MutableStateFlow(Options())
     val options=optionState.asStateFlow()
     private lateinit var context:Context
+    lateinit var journal:SessionJournal
+        private set
+    private var archiveKey:String?=null
     private data class LogWrite(val generation:Long,val line:String?)
     @Volatile private var logGeneration=0L
     // Disk access never holds the BridgeStore monitor used by live audio/video logging.
@@ -143,6 +146,7 @@ object BridgeStore {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
     @Synchronized fun init(c:Context){
         if(::context.isInitialized)return;context=c.applicationContext
+        journal=SessionJournal(File(context.noBackupFilesDir,"projection-logs"))
         // 先解析本机名字：Options.carPlayName 在 deviceName 为空时用它作默认上报名。
         // 放在这里而不是每次读时算，是因为它要访问 ContentResolver，不该在 UI 每帧调用。
         Options.resolvedDeviceName=Options.localDeviceName(context)
@@ -238,11 +242,30 @@ object BridgeStore {
     @Synchronized fun update(id:String,transform:(SessionState)->SessionState){if(mutable.value.id==id)mutable.value=transform(mutable.value)}
     @Synchronized fun begin(attempt:Int):String {
         sessionStartup.clear();audioEvidence.clear();mediaTransitions.clear();artworkEvidence.clear()
-        val id=UUID.randomUUID().toString().take(8);mutable.value=SessionState(id=id,stage=Stage.HOST,attempt=attempt);return id
+        val id=UUID.randomUUID().toString().take(8)
+        mutable.value=SessionState(id=id,stage=Stage.HOST,attempt=attempt)
+        if(::journal.isInitialized){
+            val at=Instant.now();val k="${at.toEpochMilli()}-$id";archiveKey=k
+            val optionsAtStart=options.value
+            journal.begin(k){"CarVeX projection diagnostics\n"+environment(optionsAtStart)+recentProcessExits()+
+                "Session=$id attempt=$attempt started=$at\n--- Session events (oldest first) ---"}
+        }
+        return id
     }
+    @Synchronized fun endLog(id:String,outcome:String,failed:Boolean=false){
+        val k=archiveKey?:return
+        if(k.substringAfter('-')!=id)return
+        val s=mutable.value
+        journal.finish(k,failed,"${Instant.now()} [$id] End reason=$outcome stage=${s.stage} frames=${s.frames} videoBytes=${s.bytes}"+
+            " sourcePCMBytes=${s.audioBytes} submittedPCMBytes=${s.audioForwardedBytes} droppedBlocks=${s.audioUnsentPackets} micBytes=${s.microphoneBytes}")
+        archiveKey=null
+    }
+    suspend fun awaitLogSaved(){if(::journal.isInitialized)journal.awaitWrites()}
     @Synchronized fun idle(){mutable.value=SessionState()}
-    fun redact(s:String):String = s.replace(Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}"),"**:**:**:**:**:**")
-        .replace(Regex("(?i)(password|psk|seed|secret|ssid|pairingPin|setupCode)\\s*[:=]\\s*[^,\\s]+"),"$1=<redacted>").take(500)
+    private val addressPattern=Regex("(?i)([0-9a-f]{2}:){5}[0-9a-f]{2}")
+    private val secretPattern=Regex("(?i)(password|psk|seed|secret|ssid|pairingPin|setupCode)\\s*[:=]\\s*[^,\\s]+")
+    private fun scrub(s:String)=s.replace(addressPattern,"**:**:**:**:**:**").replace(secretPattern,"$1=<redacted>")
+    fun redact(s:String):String = scrub(s).take(500)
     @Synchronized fun recordReceiverNightMode(id:String,source:ReceiverNightModeSource,value:Int):Boolean {
         val session=mutable.value
         if(id.isEmpty()||session.id!=id)return false
@@ -260,7 +283,10 @@ object BridgeStore {
     }
     @Synchronized fun log(id:String,message:String){appendLog(id,message,Instant.now())}
     private fun appendLog(id:String,message:String,at:Instant):String {
-        val line="$at [$id] "+redact(message)
+        val clean=scrub(message)
+        val prefix="$at [$id] "
+        val line=prefix+clean.take(500)
+        archiveKey?.let{k->if(id==mutable.value.id || id=="entry" || id=="ui")journal.line(k,if(clean.length<=500)line else prefix+clean)}
         if(id==mutable.value.id){
             if(sessionStartup.size<220)sessionStartup.add(line)
             if(message.startsWith("Artwork ")){
@@ -312,16 +338,15 @@ object BridgeStore {
     }
     /** 诊断头里的运行环境。诊断文件常被单独转发出去 —— 缺了版本/机型就无法确定
      *  "这是哪个构建、哪台设备、对哪台车机"，而这三件事决定日志该怎么读。 */
-    private fun environment():String = runCatching{
+    private fun environment(o:Options=options.value):String = runCatching{
         val info=context.packageManager.getPackageInfo(context.packageName,0)
         val debug=(context.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE)!=0
-        val o=options.value
         val commit=context.packageManager.getApplicationInfo(context.packageName,android.content.pm.PackageManager.GET_META_DATA)
             .metaData?.getString("io.github.iamr0s.carvex.BUILD_COMMIT")?:"unknown"
         "Version: "+(info.versionName?:"unknown")+" ("+info.longVersionCode+") · "+(if(debug)"debug" else "release")+"\n"+
             "Build commit: "+commit+"\n"+
             "Device: "+android.os.Build.MANUFACTURER+" "+android.os.Build.MODEL+" · Android "+android.os.Build.VERSION.RELEASE+" (API "+android.os.Build.VERSION.SDK_INT+")\n"+
-            "Target: "+o.target+" · phoneMac "+redact(o.phoneMac)+" · listen="+o.listen+" · experiment="+o.experiment+" · bindNetwork="+o.bindNetwork+"\n"
+            "Target: "+redact(o.target)+" · phoneMac "+redact(o.phoneMac)+" · listen="+o.listen+" · experiment="+o.experiment+" · bindNetwork="+o.bindNetwork+"\n"
     }.getOrElse{"Version: unavailable\n"}
     private fun recentProcessExits():String {
         if(!::context.isInitialized||Build.VERSION.SDK_INT<30)return ""

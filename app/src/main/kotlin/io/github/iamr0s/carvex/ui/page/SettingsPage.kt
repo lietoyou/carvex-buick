@@ -17,7 +17,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
@@ -247,38 +246,5 @@ fun SettingsPage(
             }
         }
 
-        // Link to the log page (phones only; tablets show the log in the right pane)
-        Panel {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.screen_logs)) },
-                supportingContent = { Text(stringResource(R.string.settings_logs_supporting)) },
-                trailingContent = {
-                    Icon(
-                        Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                        contentDescription = null
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = nav.openLogs),
-            )
-        }
-        Panel {
-            ListItem(
-                headlineContent = { Text(stringResource(R.string.settings_clear_logs)) },
-                supportingContent = { Text(stringResource(R.string.settings_clear_logs_supporting)) },
-                trailingContent = {
-                    Icon(
-                        Icons.Default.DeleteSweep,
-                        contentDescription = stringResource(R.string.settings_clear_logs),
-                        tint = MaterialTheme.colorScheme.error,
-                    )
-                },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(
-                    enabled = state.logs.isNotEmpty(),
-                    onClick = vm::clearLogs,
-                ),
-            )
-        }
     }
 }

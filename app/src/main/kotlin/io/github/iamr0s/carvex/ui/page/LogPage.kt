@@ -2,7 +2,7 @@ package io.github.iamr0s.carvex.ui.page
 
 import io.github.iamr0s.carvex.ui.component.*
 import io.github.iamr0s.carvex.ui.model.*
-import io.github.iamr0s.carvex.ui.screen.Nav
+import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import io.github.iamr0s.carvex.ui.theme.AppColors
 import io.github.iamr0s.carvex.ui.theme.ExtraColors
 
@@ -31,6 +31,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Tab
+import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -39,6 +43,10 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -71,8 +79,6 @@ import kotlinx.coroutines.withContext
 fun LogPage(
     state: UiState,
     vm: DeviceViewModel,
-    nav: Nav,
-    showBack: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
@@ -83,18 +89,26 @@ fun LogPage(
     val x = AppColors.extra
     val safe = LocalAppInsets.current.content.toPaddingValues()
     val direction = LocalLayoutDirection.current
+    val journal = BridgeStore.journal
+    val history by journal.history.collectAsStateWithLifecycle()
+    val active by journal.recording.collectAsStateWithLifecycle()
+    val error by journal.error.collectAsStateWithLifecycle()
+    var historyTab by rememberSaveable { mutableStateOf(false) }
+    var exportKey by rememberSaveable { mutableStateOf<String?>(null) }
+    var deleteKey by rememberSaveable { mutableStateOf<String?>(null) }
 
     // Export: the system file picker lets the user choose where to save the .txt file.
     val export = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("text/plain"),
     ) { uri ->
+        val key = exportKey
         if (uri != null) {
             scope.launch {
                 try {
-                    val text = vm.logText()
                     withContext(Dispatchers.IO) {
                         checkNotNull(context.contentResolver.openOutputStream(uri)).use {
-                            it.write(text.toByteArray(Charsets.UTF_8))
+                            if (key != null) journal.export(key,it)
+                            else it.write(vm.logText().toByteArray(Charsets.UTF_8))
                         }
                     }
                     vm.say(exportedMessage)
@@ -106,6 +120,22 @@ fun LogPage(
             }
         }
     }
+    fun save(key: String?) {
+        exportKey = key
+        export.launch(if (key != null) "projection-$key.txt" else "device-log.txt")
+    }
+    deleteKey?.let { key ->
+        AlertDialog(onDismissRequest = { deleteKey = null },
+            title = { Text(stringResource(R.string.diag_delete)) }, text = { Text(key) },
+            confirmButton = { TextButton(onClick = {
+                deleteKey = null
+                scope.launch {
+                    try { journal.delete(key) } catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { vm.say(context.getString(R.string.diag_delete_failed)) }
+                }
+            }) { Text(stringResource(R.string.diag_delete)) } },
+            dismissButton = { TextButton(onClick = { deleteKey = null }) { Text(stringResource(R.string.action_cancel)) } })
+    }
 
     Column(
         modifier.fillMaxSize().padding(
@@ -115,35 +145,61 @@ fun LogPage(
             bottom = safe.calculateBottomPadding(),
         ),
     ) {
-        ScreenTitle(stringResource(R.string.screen_logs), onBack = if (showBack) nav.back else null) {
-            FilledTonalIconButton(onClick = {
-                scope.launch {
-                    try {
-                        val text = vm.logText()
-                        val clipboard = context.getSystemService(ClipboardManager::class.java)
-                        clipboard.setPrimaryClip(ClipData.newPlainText("device-log", text))
-                        vm.say(copiedMessage)
-                    } catch (cancelled: CancellationException) {
-                        throw cancelled
-                    } catch (_: Exception) {
-                        vm.say(exportFailedMessage)
+        ScreenTitle(stringResource(R.string.nav_diagnostics)) {
+            if (!historyTab) {
+                FilledTonalIconButton(onClick = {
+                    scope.launch {
+                        try {
+                            val text = vm.logText()
+                            val clipboard = context.getSystemService(ClipboardManager::class.java)
+                            clipboard.setPrimaryClip(ClipData.newPlainText("device-log", text))
+                            vm.say(copiedMessage)
+                        } catch (cancelled: CancellationException) {
+                            throw cancelled
+                        } catch (_: Exception) {
+                            vm.say(exportFailedMessage)
+                        }
                     }
+                }) {
+                    Icon(Icons.Default.ContentCopy, contentDescription = stringResource(R.string.action_copy))
                 }
-            }) {
-                Icon(
-                    Icons.Default.ContentCopy,
-                    contentDescription = stringResource(R.string.action_copy),
-                )
+                Spacer(Modifier.width(8.dp))
             }
-            Spacer(Modifier.width(8.dp))
-            IconButton(onClick = { export.launch("device-log.txt") }) {
+            IconButton(onClick = { save(active ?: history.firstOrNull()?.key?.takeIf { historyTab }) }) {
                 Icon(
                     Icons.Default.FileDownload,
                     contentDescription = stringResource(R.string.action_export),
                 )
             }
         }
-
+        PrimaryTabRow(selectedTabIndex = if (historyTab) 1 else 0) {
+            Tab(selected = !historyTab, onClick = { historyTab = false }, text = { Text(stringResource(R.string.diag_live)) })
+            Tab(selected = historyTab, onClick = { historyTab = true }, text = { Text(stringResource(R.string.diag_history)) })
+        }
+        error?.let { Text(stringResource(R.string.diag_error,it),Modifier.padding(horizontal=16.dp),color=MaterialTheme.colorScheme.error) }
+        active?.let { Text(stringResource(R.string.diag_active,it.substringAfter('-')),Modifier.padding(horizontal=16.dp,vertical=6.dp)) }
+        if (historyTab) {
+            LazyColumn(Modifier.fillMaxSize()) {
+                if (history.isEmpty()) item { Text(stringResource(R.string.diag_empty),Modifier.padding(20.dp)) }
+                items(history,key={it.key}) { entry ->
+                    Row(Modifier.fillMaxWidth().padding(horizontal=16.dp,vertical=4.dp),verticalAlignment=Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(java.text.DateFormat.getDateTimeInstance().format(java.util.Date(entry.startedMillis)))
+                            val status = stringResource(when(entry.status) {
+                                "failed" -> R.string.diag_failed
+                                "interrupted" -> R.string.diag_interrupted
+                                else -> R.string.diag_complete
+                            })
+                            Text("$status · ${entry.sessionId} · ${android.text.format.Formatter.formatFileSize(context,entry.bytes)}",
+                                style=MaterialTheme.typography.bodySmall)
+                        }
+                        IconButton(onClick={save(entry.key)}) { Icon(Icons.Default.FileDownload,stringResource(R.string.action_export)) }
+                        IconButton(onClick={deleteKey=entry.key}) { Icon(Icons.Default.DeleteOutline,stringResource(R.string.diag_delete)) }
+                    }
+                }
+            }
+            return@Column
+        }
         Row(
             Modifier.fillMaxWidth().padding(horizontal = 20.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -155,6 +211,9 @@ fun LogPage(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             val allClosed = state.logs.all { !it.open }
+            IconButton(enabled=state.logs.isNotEmpty(),onClick=vm::clearLogs) {
+                Icon(Icons.Default.DeleteOutline,stringResource(R.string.diag_clear))
+            }
             TextButton(onClick = { vm.setAllGroups(allClosed) }) {
                 Text(stringResource(if (allClosed) R.string.unfold_all else R.string.fold_all))
             }

@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Devices
+import androidx.compose.material.icons.filled.Assessment
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -80,20 +81,19 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.launch
 
-/** Every screen the app can show. Manage and Logs are "detail" pages pushed on top of a tab. */
+/** Keep Logs as a stable saved destination while presenting it as the Diagnostics tab. */
 enum class Dest {
     Devices, Settings, Manage, Logs, Wallpaper, Remote;
 
-    val isDetail: Boolean get() = this == Manage || this == Logs || this == Wallpaper || this == Remote
+    val isDetail: Boolean get() = this == Manage || this == Wallpaper || this == Remote
 
     /** Which tab (rail / bottom bar item) this destination belongs to. */
-    val tab: Dest get() = if (this == Settings || this == Logs || this == Wallpaper) Settings else Devices
+    val tab: Dest get() = when(this){ Settings, Wallpaper -> Settings; Logs -> Logs; else -> Devices }
 }
 
 /** Navigation callbacks handed to the screens. */
 class Nav(
     val openManage: () -> Unit,
-    val openLogs: () -> Unit,
     val openWallpaper: () -> Unit,
     val openRemote: () -> Unit,
     val back: () -> Unit,
@@ -104,8 +104,7 @@ private data class Chooser(val deviceId: Int, val change: Boolean)
 
 /**
  * Root of the UI.
- *  - Phone (< 720 dp wide): bottom bar, one page at a time, Manage and Logs slide in on top.
- *  - Tablet (>= 720 dp): navigation rail, two panes. Devices | Manage and Settings | Logs.
+ * Phones use bottom navigation; wide screens use a rail and a device detail pane.
  */
 @Composable
 fun MainScreen(vm: DeviceViewModel) {
@@ -184,7 +183,6 @@ fun MainScreen(vm: DeviceViewModel) {
     val nav = remember {
         Nav(
             openManage = { dest = Dest.Manage },
-            openLogs = { dest = Dest.Logs },
             openWallpaper = { dest = Dest.Wallpaper },
             openRemote = { if (vm.state.value.progress.remoteSession != null) dest = Dest.Remote },
             back = { goBack() },
@@ -212,6 +210,11 @@ fun MainScreen(vm: DeviceViewModel) {
                             onClick = { dest = Dest.Settings },
                             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                             label = { Text(stringResource(R.string.nav_settings)) },
+                        )
+                        NavigationBarItem(
+                            selected = dest.tab == Dest.Logs, onClick = { dest = Dest.Logs },
+                            icon = { Icon(Icons.Default.Assessment, contentDescription = null) },
+                            label = { Text(stringResource(R.string.nav_diagnostics)) },
                         )
                     }
                 }
@@ -249,6 +252,15 @@ fun MainScreen(vm: DeviceViewModel) {
                         icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                         label = { Text(stringResource(R.string.nav_settings)) },
                     )
+                    NavigationRailItem(
+                        selected = dest.tab == Dest.Logs, onClick = { dest = Dest.Logs },
+                        icon = { Icon(Icons.Default.Assessment, contentDescription = null) },
+                        label = { Text(stringResource(R.string.nav_diagnostics)) },
+                    )
+                }
+                if (dest == Dest.Logs) {
+                    ProvideAppInsets(appInsets.copy(content = appInsets.detail)) { LogPage(state, vm) }
+                    return@Row
                 }
                 if (dest == Dest.Wallpaper) {
                     ProvideAppInsets(appInsets.copy(content = appInsets.detail)) { WallpaperSettings(nav.back) }
@@ -269,7 +281,7 @@ fun MainScreen(vm: DeviceViewModel) {
                 VerticalDivider()
                 Box(Modifier.weight(1f).fillMaxHeight()) {
                     AnimatedContent(
-                        targetState = dest.takeIf { it == Dest.Manage || it == Dest.Logs },
+                        targetState = dest.takeIf { it == Dest.Manage },
                         transitionSpec = {
                             when {
                                 initialState == null && targetState != null ->
@@ -289,7 +301,6 @@ fun MainScreen(vm: DeviceViewModel) {
                             ProvideAppInsets(appInsets.copy(content = appInsets.detail)) {
                                 when (pane) {
                                     Dest.Manage -> DeviceInfoPage(state, vm, nav, showBack = false)
-                                    Dest.Logs -> LogPage(state, vm, nav, showBack = false)
                                     else -> Unit
                                 }
                             }
@@ -357,7 +368,7 @@ private fun Page(d: Dest, state: UiState, vm: DeviceViewModel, nav: Nav, active:
         Dest.Devices -> DevicesPage(state, vm, nav)
         Dest.Settings -> SettingsPage(state, vm, nav)
         Dest.Manage -> DeviceInfoPage(state, vm, nav, showBack = true)
-        Dest.Logs -> LogPage(state, vm, nav, showBack = true)
+        Dest.Logs -> LogPage(state, vm)
         Dest.Wallpaper -> WallpaperSettings(nav.back)
         Dest.Remote -> RemotePage(state.progress.remoteSession.takeIf { active }, vm, nav.back)
     }

@@ -38,6 +38,18 @@
     <!-- Compose UI strings. Keep the default locale English; values-zh-rCN provides Simplified Chinese. -->
     <string name="nav_devices">Devices</string>
     <string name="nav_settings">Settings</string>
+    <string name="nav_diagnostics">Diagnostics</string>
+    <string name="diag_live">Live log</string>
+    <string name="diag_history">Session logs</string>
+    <string name="diag_empty">No saved sessions yet</string>
+    <string name="diag_active">Recording · %1$s</string>
+    <string name="diag_complete">Ended</string>
+    <string name="diag_failed">Failed</string>
+    <string name="diag_interrupted">Incomplete</string>
+    <string name="diag_delete">Delete session log</string>
+    <string name="diag_delete_failed">Could not delete session log</string>
+    <string name="diag_clear">Clear preview</string>
+    <string name="diag_error">Session log storage error: %1$s</string>
     <string name="action_back">Back</string>
     <string name="screen_manage">Manage</string>
     <string name="screen_logs">Logs</string>

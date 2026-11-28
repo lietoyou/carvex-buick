@@ -85,6 +85,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         val id = BridgeStore.begin(0)
         BridgeStore.update(id) { it.copy(stage = Stage.FAILED, detail = message, error = message) }
         log(id, message)
+        BridgeStore.endLog(id,"entry-failed",true)
     }
 
     override fun notification(text: String, disconnect: PendingIntent): Notification {

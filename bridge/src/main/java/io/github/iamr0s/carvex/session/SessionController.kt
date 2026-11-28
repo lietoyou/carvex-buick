@@ -104,9 +104,12 @@ class SessionController(
                 if(attempt<Int.MAX_VALUE)attempt++
                 if(!isActive)break
                 val id=BridgeStore.begin(attempt)
+                var outcome="finished"
+                var failedAttempt=false
                 try { attempt(id,options,fromHost,wifiRequest,nativeStart);break }
-                catch(t:kotlinx.coroutines.CancellationException){throw t}
+                catch(t:kotlinx.coroutines.CancellationException){outcome=if(disconnecting)"user-disconnect" else "cancelled";throw t}
                 catch(t:Exception){
+                    outcome="failure:${t.javaClass.simpleName}";failedAttempt=true
                     currentCoroutineContext().ensureActive()
                     BridgeStore.log(id,"failure: "+t.javaClass.simpleName+" "+(t.message?:""))
                     // 空消息的异常（例如候选为空时抛的那条 IllegalStateException）只靠类型无法定位，把栈截断打出来。
@@ -125,8 +128,11 @@ class SessionController(
                         break
                     }
                     BridgeStore.update(id){it.copy(stage=Stage.RETRY,detail="资源已释放，等待恢复连接",error=BridgeStore.redact(t.message?:"连接中断"))}
-                    delay(options.retryIntervalSeconds*1000L)
+                }finally{
+                    BridgeStore.endLog(id,outcome,failedAttempt)
+                    withContext(NonCancellable){BridgeStore.awaitLogSaved()}
                 }
+                delay(options.retryIntervalSeconds*1000L)
             }
         }
     }
@@ -136,7 +142,7 @@ class SessionController(
         catch(t:kotlinx.coroutines.CancellationException){throw t}
         catch(t:Throwable){BridgeStore.log(id,"Local display unavailable: "+t.javaClass.simpleName+" "+(t.message?:""));null}
     }
-    private fun reject(s:String){val id=BridgeStore.begin(0);BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail=s,error=s)};BridgeStore.log(id,s)}
+    private fun reject(s:String){val id=BridgeStore.begin(0);BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail=s,error=s)};BridgeStore.log(id,s);BridgeStore.endLog(id,"rejected",true)}
     private suspend fun attempt(id:String,o:Options,fromHost:Boolean,wifiRequest:VehicleWifiRequest?,nativeStart:Deferred<Unit>?):Unit=withContext(Dispatchers.IO) {
         val r=Resources{trace->
             BridgeStore.log(id,"Resource close type="+trace.type+" elapsedMs="+trace.elapsedMs+" error="+trace.error)
@@ -190,7 +196,8 @@ class SessionController(
             if(follower!=null && !ended.get() && now-audioMeasuredAt>=5_000_000_000L){
                 audioMeasuredAt=now
                 BridgeStore.log(id,"Media window hostBlocks=${mediaBlocks.get()} nonzeroBlocks=${mediaNonzero.get()}"+
-                    " attached=${1 in lanes} owner=${activeAir?.mainAudioOwner()} (session totals; not speaker output)")
+                    " attached=${1 in lanes} owner=${activeAir?.mainAudioOwner()} submittedPCMBytes=${sound.forwardedBytes}"+
+                    " droppedBlocks=${sound.dropped} micBytes=${sound.microphoneBytes} (session totals; not speaker output)")
             }
             if(!ended.get()&&seconds>0)BridgeStore.update(id){it.copy(frames=f,bytes=b,inputs=inputs.get(),audioBytes=audioBytes.get(),audioPackets=sound.received,audioUnsentPackets=sound.dropped,audioForwardedBytes=sound.forwardedBytes,microphoneBytes=sound.microphoneBytes,
                 sentFps=(f-measuredFrames)/seconds,sentMbps=(b-measuredBytes)*8/seconds/1_000_000,
