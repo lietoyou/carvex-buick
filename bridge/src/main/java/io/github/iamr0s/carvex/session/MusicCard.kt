@@ -18,6 +18,8 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
     private var lastInput:Artwork<S>?=null
     private var failedAt:Long?=null
     private var jpeg:ByteArray?=null
+    private var previousJpeg:ByteArray?=null
+    private var finalCover=false
     private var cleared=false
     private var carriedCredit:String?=null
     private var carriedAlbum:String?=null
@@ -32,26 +34,29 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
             val primary=read(input.source)
             if(primary!=null){
                 publish(job.ticket,primary,if(input.address!=null)"address" else "embedded")
-                continue
+                // A stable URL may still resolve to last track's JPEG. The same report can
+                // already contain the new bitmap, so do not discard that evidence.
+                if(input.address==null || !awaiting(job.ticket))continue
             }
             if(!awaiting(job.ticket))continue
             val fallback=synchronized(this@MusicCard){
                 lastInput?.takeIf{it.address==input.address && it.source==input.source}?.fallback ?: input.fallback
             }?.let(::read)
             if(fallback!=null)publish(job.ticket,fallback,"embedded")
-            else synchronized(this@MusicCard){
+            else if(primary==null) synchronized(this@MusicCard){
                 if(awaiting(job.ticket)){failedAt=System.nanoTime();log("Artwork input unreadable")}
             }
         }
     }
-    @Synchronized private fun awaiting(request:Long)=!closed && request==ticket && jpeg==null
+    @Synchronized private fun awaiting(request:Long)=!closed && request==ticket && !finalCover
     @Synchronized private fun publish(ticket:Long,bytes:ByteArray,kind:String){
-        if(!awaiting(ticket))return
+        if(!awaiting(ticket) || jpeg?.contentEquals(bytes)==true)return
+        finalCover=previousJpeg?.contentEquals(bytes)!=true
         jpeg=bytes
-        lastInput=null
+        if(finalCover){previousJpeg=null;lastInput=null}
         val digest=java.security.MessageDigest.getInstance("SHA-256").digest(bytes)
         val hash=digest.take(6).joinToString(""){"%02x".format(it)}
-        log("Artwork source item=$item source=$kind bytes=${bytes.size} jpegHash=$hash")
+        log("Artwork source item=$item source=$kind bytes=${bytes.size} jpegHash=$hash state=${if(finalCover)"selected" else "matches-previous"}")
         image(bytes)
     }
     @Synchronized fun update(delta:Track,presentation:Boolean=false,artwork:(()->Artwork<S>?)?=null){
@@ -112,7 +117,7 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
             queueIndex=outgoing.queueIndex?:track.queueIndex,queueCount=outgoing.queueCount?:track.queueCount)
         if(changed || outgoing!=Track())text(outgoing,changed)
         if(changed)image(null)
-        if(jpeg!=null || track.title.isNullOrBlank())return
+        if(finalCover || track.title.isNullOrBlank())return
         val input=artwork?.invoke()?:return
         if(input!=lastInput || failedAt?.let{System.nanoTime()-it>=10_000_000_000L}==true){
             failedAt=null
@@ -120,12 +125,12 @@ internal class MusicCard<S:Any>(scope:CoroutineScope,private val encode:(S)->Byt
             jobs.trySend(Request(ticket,input))
         }
     }
-    private fun invalidate(){ticket++;lastInput=null;failedAt=null;jpeg=null;cleared=true}
+    private fun invalidate(){ticket++;lastInput=null;failedAt=null;previousJpeg=jpeg?:previousJpeg;jpeg=null;finalCover=false;cleared=true}
     @Synchronized fun noItem(){if(!closed){
         if(cleared && track==Track())return
-        invalidate();track=Track();hostTitle=null;carriedCredit=null;carriedAlbum=null
+        invalidate();previousJpeg=null;track=Track();hostTitle=null;carriedCredit=null;carriedAlbum=null
         text(Track(title="",artist="",album=""),true);image(null)
     }}
     @Synchronized fun replay(){if(!closed){text(track,true);if(jpeg!=null||cleared)image(jpeg)}}
-    @Synchronized override fun close(){closed=true;ticket++;lastInput=null;jpeg=null;jobs.cancel();worker.cancel()}
+    @Synchronized override fun close(){closed=true;ticket++;lastInput=null;jpeg=null;previousJpeg=null;jobs.cancel();worker.cancel()}
 }

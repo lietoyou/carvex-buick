@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.carplay.core.TouchSample
+import io.github.iamr0s.carvex.sessioncore.CursorSpace
 
 data class CanvasSize(val width:Int,val height:Int) {
     init { require(width>1 && height>1) }
@@ -34,6 +35,9 @@ data class CastViewport(val width:Int,val height:Int,val inputWidth:Int,val inpu
     init { require(CanvasSize(width,height).fits(CanvasSize(inputWidth,inputHeight),left,bottom)) }
     val fullCanvas get()=width==inputWidth && height==inputHeight
     private val top get()=height-bottom-inputHeight
+
+    fun cursorSpace(receiverWidth:Int,receiverHeight:Int)=CursorSpace(
+        (inputWidth-1f)*(receiverWidth-1)/(width-1), (inputHeight-1f)*(receiverHeight-1)/(height-1))
 
     fun map(sample:TouchSample,receiverWidth:Int,receiverHeight:Int):TouchSample? {
         fun axis(value:Float,receiver:Int,canvas:Int,offset:Int):Float =

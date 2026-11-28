@@ -27,6 +27,8 @@ class MusicCardTest {
             assertEquals(-1,images.poll())
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             report(2000,"new",3)
+            assertEquals(3,images.poll(2,TimeUnit.SECONDS))
+            report(2000,"new",4)
             assertEquals(listOf(false,true,false),changes)
             assertTrue(images.isEmpty())
         }
@@ -46,12 +48,13 @@ class MusicCardTest {
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             report("B",262866,1)
             report("B",262866,2)
+            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
             assertEquals(listOf(false,true,false),changes)
             assertTrue(images.isEmpty())
         }
     }
 
-    @Test(timeout=6000) fun sharedAlbumAddressIsReadAgainThenHeldAcrossLyrics() {
+    @Test(timeout=6000) fun repeatedAddressWithOldBytesAcceptsChangedEmbeddedThenLocks() {
         val images=LinkedBlockingQueue<Int>()
         MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
             {_,_->},{images.add(it?.single()?.toInt()?:-1)},
@@ -63,6 +66,8 @@ class MusicCardTest {
             assertEquals(-1,images.poll())
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             song("B",2)
+            assertEquals(2,images.poll(2,TimeUnit.SECONDS))
+            card.update(Track(title="line"),presentation=true){error("cover already selected")}
             assertTrue(images.isEmpty())
         }
     }
@@ -107,7 +112,7 @@ class MusicCardTest {
             assertEquals(-1,images.poll());assertEquals(-1,decoded.poll(2,TimeUnit.SECONDS));assertEquals(1,decoded.poll(2,TimeUnit.SECONDS))
             assertEquals(1,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="B",album="two"),1,true,presentation=true,imageKey="b")
-            assertTrue(decoded.isEmpty());assertTrue(images.isEmpty())
+            assertEquals(1,decoded.poll(2,TimeUnit.SECONDS));assertTrue(images.isEmpty())
         }
     }
     @Test(timeout=6000) fun aHyphenInOrdinaryArtistIsNotALyricIdentity(){
@@ -174,6 +179,7 @@ class MusicCardTest {
             card.update(Track(elapsedMs=200));assertTrue(images.isEmpty())
             card.update(Track(),7,true);assertEquals(7,images.poll(2,TimeUnit.SECONDS))
             card.update(Track(title="lyric"),8,true,presentation=true,imageKey="art2")
+            assertEquals(8,images.poll(2,TimeUnit.SECONDS))
             assertTrue(images.isEmpty())
         }
     }

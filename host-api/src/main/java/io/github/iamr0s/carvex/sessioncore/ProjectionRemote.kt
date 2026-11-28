@@ -26,9 +26,14 @@ data class PadTouch(val action: Int, val down: Long, val at: Long, val points: L
 
 /** Non-blocking UI handle tied to one foreground remote page and one projection attempt. */
 interface ProjectionRemote : AutoCloseable {
-    val supportsCursor: Boolean
+    val cursorSpace: CursorSpace?
     fun cursor(point: PadPoint?)
     fun tapCursor(point: PadPoint, at: Long)
     fun touch(frame: PadTouch)
     fun press(button: RemoteButton)
+}
+
+/** Distance between the first and last CarWith pixel centers, in receiver display pixels. */
+data class CursorSpace(val spanX: Float, val spanY: Float) {
+    init { require(spanX.isFinite() && spanY.isFinite() && spanX > 0 && spanY > 0) }
 }

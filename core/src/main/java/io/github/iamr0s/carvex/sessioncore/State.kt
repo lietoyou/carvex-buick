@@ -125,6 +125,7 @@ object BridgeStore {
     private val logState=MutableStateFlow<List<String>>(emptyList())
     private val sessionStartup=mutableListOf<String>()
     private val audioEvidence=linkedMapOf<String,String>()
+    private val artworkEvidence=ArrayDeque<String>()
     private const val NIGHT_HISTORY_LIMIT=128
     private const val NIGHT_HISTORY_PREF="receiver_night_history"
     private var nightEvidence=listOf<String>()
@@ -235,7 +236,7 @@ object BridgeStore {
     }
     @Synchronized fun update(id:String,transform:(SessionState)->SessionState){if(mutable.value.id==id)mutable.value=transform(mutable.value)}
     @Synchronized fun begin(attempt:Int):String {
-        sessionStartup.clear();audioEvidence.clear()
+        sessionStartup.clear();audioEvidence.clear();artworkEvidence.clear()
         val id=UUID.randomUUID().toString().take(8);mutable.value=SessionState(id=id,stage=Stage.HOST,attempt=attempt);return id
     }
     @Synchronized fun idle(){mutable.value=SessionState()}
@@ -261,6 +262,10 @@ object BridgeStore {
         val line="$at [$id] "+redact(message)
         if(id==mutable.value.id){
             if(sessionStartup.size<220)sessionStartup.add(line)
+            if(message.startsWith("Artwork ")){
+                if(artworkEvidence.size==192)artworkEvidence.removeFirst()
+                artworkEvidence.addLast(line)
+            }
             val relevant=message.startsWith("Audio category=")||message.startsWith("CarPlay audio SETUP")||
                     message.startsWith("CarWith audio")||message.startsWith("CarPlay audio category=")||
                     message.startsWith("Compressed RTP")||message.startsWith("Compressed audio")||
@@ -281,7 +286,7 @@ object BridgeStore {
         return line
     }
     @Synchronized fun clearLogs(){
-        logGeneration++;logState.value=emptyList();sessionStartup.clear();audioEvidence.clear()
+        logGeneration++;logState.value=emptyList();sessionStartup.clear();audioEvidence.clear();artworkEvidence.clear()
         nightEvidence=emptyList()
         if(::context.isInitialized)context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
             .edit().remove("lines").apply()
@@ -332,7 +337,7 @@ object BridgeStore {
     private data class LogSnapshot(val generation:Long,val session:SessionState,
         val evidence:List<String>,val recent:List<String>)
     private fun logSnapshot()=synchronized(this){
-        LogSnapshot(logGeneration,mutable.value,(sessionStartup+audioEvidence.values+nightEvidence).distinct(),logState.value)
+        LogSnapshot(logGeneration,mutable.value,(sessionStartup+audioEvidence.values+artworkEvidence+nightEvidence).distinct(),logState.value)
     }
 
     /** Read on an IO dispatcher. Copy only memory under the live-state monitor. */

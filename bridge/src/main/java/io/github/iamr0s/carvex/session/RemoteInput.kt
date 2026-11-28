@@ -14,7 +14,7 @@ internal sealed interface RemoteInput {
 }
 
 /** One IO consumer per cast; the UI never waits for the host Binder. */
-internal class RemoteMailbox(val sessionId: String, private val cursorAvailable: Boolean) : AutoCloseable {
+internal class RemoteMailbox(val sessionId: String, private val space: CursorSpace?) : AutoCloseable {
     private val pending = ArrayDeque<RemoteInput>()
     private val wake = Channel<Unit>(Channel.CONFLATED)
     private var generation = 0L
@@ -25,7 +25,7 @@ internal class RemoteMailbox(val sessionId: String, private val cursorAvailable:
         val token = ++generation
         reset()
         return object : ProjectionRemote {
-            override val supportsCursor = cursorAvailable
+            override val cursorSpace = space
             override fun cursor(point: PadPoint?) = offer(token, RemoteInput.Cursor(point))
             override fun tapCursor(point: PadPoint, at: Long) = offer(token, RemoteInput.Tap(point, at))
             override fun touch(frame: PadTouch) = offer(token, RemoteInput.Touch(frame))

@@ -1008,7 +1008,9 @@ class SessionController(
                     if(modes3B){
                         remoteWidth=inputWidth
                         remoteHeight=inputHeight
-                        val mailbox=r.own(RemoteMailbox(id,v.supportsCursor && caps.touch && protocolCaps.touch))
+                        val cursorSpace=if(v.supportsCursor && caps.touch && protocolCaps.touch)
+                            viewport?.cursorSpace(activeScreen.width,activeScreen.height) else null
+                        val mailbox=r.own(RemoteMailbox(id,cursorSpace))
                         remoteMailbox=mailbox
                         sessionScope.launch(Dispatchers.IO){
                             mailbox.consume { input ->

@@ -92,15 +92,15 @@ internal fun RemotePage(sessionId: String?, vm: DeviceViewModel, back: () -> Uni
                 RemoteKey(Icons.Default.Home, R.string.remote_home, live, { handle?.press(RemoteButton.HOME) })
                 val mouseLabel = stringResource(R.string.remote_mouse)
                 RemoteHint(mouseLabel) {
-                    IconToggleButton(checked = mouse != null, enabled = handle?.supportsCursor == true,
+                    IconToggleButton(checked = mouse != null, enabled = handle?.cursorSpace != null,
                         onCheckedChange = { enabled ->
-                            mouse = if (enabled) MousePad(config.touchSlop, config.longPressTimeoutMillis) else null
+                            mouse = if (enabled) handle?.cursorSpace?.let { MousePad(config.touchSlop, config.longPressTimeoutMillis, it) } else null
                             handle?.cursor(mouse?.point)
                         }, modifier = Modifier.size(48.dp).background(
                             if (mouse != null) Color(0xffe4e5e6) else Color(0xff333536), CircleShape)) {
                         Icon(Icons.Default.Mouse, mouseLabel, tint = when {
                             mouse != null -> Color(0xff202122)
-                            handle?.supportsCursor == true -> Color.White
+                            handle?.cursorSpace != null -> Color.White
                             else -> Color.Gray
                         })
                     }
@@ -149,7 +149,6 @@ private fun RemoteHint(label: String, content: @Composable () -> Unit) {
 private fun TouchPad(remote: ProjectionRemote?, mouse: MousePad?, modifier: Modifier) {
     var extent by remember { mutableStateOf(IntSize.Zero) }
     var contacts by remember { mutableStateOf(emptyList<PadPoint>()) }
-    var pointer by remember { mutableStateOf(mouse?.point) }
     val label = stringResource(R.string.remote_pad)
     val shape = RoundedCornerShape(8.dp)
     Canvas(modifier.clip(shape).background(Color(0xff2b2d2e)).border(1.dp, Color(0xff434647), shape)
@@ -160,13 +159,11 @@ private fun TouchPad(remote: ProjectionRemote?, mouse: MousePad?, modifier: Modi
                 when (event.actionMasked) {
                     MotionEvent.ACTION_DOWN -> mouse.down(event.x, event.y, event.eventTime)
                     MotionEvent.ACTION_MOVE, MotionEvent.ACTION_UP -> {
+                        val before = mouse.point
                         for (i in 0 until event.historySize)
-                            mouse.move(event.getHistoricalX(i), event.getHistoricalY(i), extent.width, extent.height)
-                        mouse.move(event.x, event.y, extent.width, extent.height)
-                        if (pointer != mouse.point) {
-                            pointer = mouse.point
-                            remote.cursor(mouse.point)
-                        }
+                            mouse.move(event.getHistoricalX(i), event.getHistoricalY(i))
+                        mouse.move(event.x, event.y)
+                        if (before != mouse.point) remote.cursor(mouse.point)
                         if (event.actionMasked == MotionEvent.ACTION_UP && mouse.up(event.eventTime))
                             remote.tapCursor(mouse.point, event.eventTime)
                     }
@@ -187,10 +184,5 @@ private fun TouchPad(remote: ProjectionRemote?, mouse: MousePad?, modifier: Modi
         for (x in -1..1) for (y in -1..1)
             drawCircle(Color(0xff656869), 1.25.dp.toPx(), center + Offset(x * step, y * step))
         for (p in contacts) drawCircle(Color.White.copy(alpha = .22f), 14.dp.toPx(), Offset(p.x * size.width, p.y * size.height))
-        pointer?.let { p ->
-            val at = Offset(p.x * (size.width - 1), p.y * (size.height - 1))
-            drawCircle(Color.Black, 7.dp.toPx(), at)
-            drawCircle(Color.White, 5.dp.toPx(), at)
-        }
     }
 }

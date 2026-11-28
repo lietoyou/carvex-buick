@@ -51,7 +51,7 @@ class RemoteInputTest {
     }
 
     @Test fun pageReplacementAndDisconnectDropPendingCommandsAndCoalesceOnlyMoves() = runBlocking {
-        val mailbox = RemoteMailbox("s1", true)
+        val mailbox = RemoteMailbox("s1", null)
         val old = mailbox.open()!!
         old.press(RemoteButton.NEXT)
         val current = mailbox.open()!!
@@ -78,7 +78,7 @@ class RemoteInputTest {
     }
 
     @Test fun cursorMovesCoalesceButNeverPassAClickOrSurviveClosingThePage() = runBlocking {
-        val mailbox = RemoteMailbox("s", true)
+        val mailbox = RemoteMailbox("s", CursorSpace(100f, 50f))
         val remote = mailbox.open()!!
         remote.cursor(one)
         remote.cursor(two)
@@ -114,6 +114,13 @@ class RemoteInputTest {
         assertEquals(120 to 455, view.cursorPixel(PadPoint(0, 0f, 0f)))
         assertEquals(920 to 55, view.cursorPixel(PadPoint(0, 1f, 1f)))
         assertEquals(520 to 255, view.cursorPixel(PadPoint(0, .5f, .5f)))
+    }
+
+    @Test fun mouseSpaceIncludesTheCanvasToReceiverTransformNotTheWallpaper() {
+        val view = CastViewport(3082, 814, 2400, 720, 340, 0)
+        val space = view.cursorSpace(1972, 520)
+        assertEquals(2399f * 1971 / 3081, space.spanX, 0f)
+        assertEquals(719f * 519 / 813, space.spanY, 0f)
     }
 
     @Test fun buttonsUseHostMappingAndToggleReflectsMainAudio() {
