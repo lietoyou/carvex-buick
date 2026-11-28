@@ -1,4 +1,8 @@
 <resources>
+    <string name="player_artwork_access">Player access</string>
+    <string name="music_card_options">Music card options</string>
+    <string name="music_card_mixed">CarWith + player</string>
+    <string name="music_card_player">Player only</string>
     <string name="app_name">CarVeX</string>
     <string name="device_connected">%1$s connected</string>
     <string name="device_disconnected">%1$s disconnected</string>

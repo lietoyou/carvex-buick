@@ -2,4 +2,15 @@
     <uses-feature android:name="android.software.companion_device_setup" android:required="false" />
     <uses-permission android:name="com.autonavi.minimap.permission.NAVIGATION_SERVICE" />
     <queries><package android:name="com.autonavi.minimap" /></queries>
+    <application>
+        <service android:name="io.github.iamr0s.carvex.session.PlayerArtworkListener"
+            android:label="@string/player_artwork_access"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE"
+            android:exported="false">
+            <intent-filter><action android:name="android.service.notification.NotificationListenerService" /></intent-filter>
+            <meta-data android:name="android.service.notification.default_filter_types" android:value="" />
+            <meta-data android:name="android.service.notification.disabled_filter_types"
+                android:value="ongoing|conversations|alerting|silent" />
+        </service>
+    </application>
 </manifest>

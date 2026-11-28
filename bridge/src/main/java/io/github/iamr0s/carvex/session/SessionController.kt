@@ -54,7 +54,9 @@ class SessionController(
     private val encodingSettings:()->EncodingSettings={EncodingSettings()},
     private val modes3B:Boolean=false,
     private val navigationCardEnabled:()->Boolean={true},
-    private val routeSource:((((RouteTotals)->Unit),(String)->Unit)->AutoCloseable)?=null) : CastSession {
+    private val routeSource:((((RouteTotals)->Unit),(String)->Unit)->AutoCloseable)?=null,
+    private val observeMusicMode:(((MusicCardMode)->Unit)->AutoCloseable)?=null,
+    private val musicHostPackage:String?=null) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -232,10 +234,16 @@ class SessionController(
         val musicLock=Any()
         val latestMusic=AtomicReference<NowPlayingUpdate.Track?>(null)
         val musicAir=AtomicReference<AirSession?>(null)
-        val card=if(modes3B)r.own(MusicCard<CarWithCover>(CoroutineScope(attemptJob+Dispatchers.IO),
-            {it.encode(context)},{track,replace->if(!ended.get())musicAir.get()?.nowPlaying(track,replace)},
-            {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},{BridgeStore.log(id,it)})) else null
-        var lastCoverKind:String?=null
+        val card=if(modes3B)r.own(MusicCard<PlayerCover>(CoroutineScope(attemptJob+Dispatchers.IO),
+            {it.encode(context)},{track->if(!ended.get())musicAir.get()?.nowPlaying(track)},
+            {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},
+            {track,bytes->if(!ended.get())musicAir.get()?.nowPlayingItem(track,bytes)},{BridgeStore.log(id,it)})) else null
+        if(card!=null){
+            observeMusicMode?.let{r.own(it(card::setMode))}
+            CoroutineScope(attemptJob+Dispatchers.Main.immediate).launch{
+                PlayerArtworkListener.observe(context,musicHostPackage,card::sessions){BridgeStore.log(id,it)}
+            }
+        }
         val guidance=if(castViewport!=null)HostGuidance{musicAir.get()?.navigationChanged()} else null
         val guidanceSource=routeSource?.let{open->r.own(GuidanceSource{receive->open(receive){BridgeStore.log(id,it)}})}
         fun deliverMusic(replaceMedia:Boolean=true){synchronized(musicLock){
@@ -326,22 +334,7 @@ class SessionController(
                 if(action=="carlife_vehicle_music_info"){
                     val parsed=CarLifeMusicIntent.parse(intent)
                     if(card!=null){
-                        val reportsImage=intent.hasExtra("cover")||intent.hasExtra("coverUrl")
-                        if(parsed!=null || reportsImage){
-                            fun readArtwork():MusicCard.Artwork<CarWithCover>? {
-                                val cover=runCatching{CarWithCover.from(intent)}.getOrNull()
-                                val kind="address=${cover?.uri?.scheme ?: if(intent.getStringExtra("coverUrl").isNullOrBlank())"absent" else "unsupported"}"+
-                                    " bitmap=${cover?.bitmap!=null} bytes=${cover?.data!=null}"
-                                if(lastCoverKind!=kind){lastCoverKind=kind;BridgeStore.log(id,"Artwork input=$kind")}
-                                return cover?.let{
-                                    val primary=if(it.uri!=null)it.copy(bitmap=null,generation=0,data=null) else it
-                                    val fallback=it.takeIf{c->c.uri!=null&&(c.bitmap!=null||c.data!=null)}?.copy(uri=null)
-                                    MusicCard.Artwork(primary,it.uri?.toString(),fallback)
-                                }
-                            }
-                            card.update(parsed?:NowPlayingUpdate.Track(),presentation=true,
-                                artwork=if(reportsImage)::readArtwork else null)
-                        }
+                        if(parsed!=null)card.update(parsed,presentation=true)
                         return
                     }
                     if(parsed!=null){

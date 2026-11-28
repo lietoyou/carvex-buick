@@ -29,15 +29,15 @@ internal class NowPlayingArtwork(
         enabled=wanted;silent=false;attempted=null
         offer()
     }
-    @Synchronized fun update(bytes:ByteArray?) {
+    @Synchronized fun update(bytes:ByteArray?,newItem:Boolean=false) {
         if(bytes!=null && (bytes.isEmpty()||bytes.size>MAX_BYTES))return
-        if(bytes!=null && current?.contentEquals(bytes)==true)return
+        if(!newItem && bytes!=null && current?.contentEquals(bytes)==true)return
         // null is an explicit item boundary, not a missing field in a metadata update.
         current=bytes?:byteArrayOf()
-        if(bytes!=null && active?.bytes?.isEmpty()==true)return
+        if(!newItem && bytes!=null && active?.bytes?.isEmpty()==true)return
         cancel()
         attempted=null
-        if(bytes==null)silent=false
+        if(newItem || bytes==null)silent=false
         offer()
     }
     @Synchronized fun close() {

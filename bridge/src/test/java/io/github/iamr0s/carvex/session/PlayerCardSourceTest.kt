@@ -1,0 +1,90 @@
+package io.github.iamr0s.carvex.session
+
+import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate.PlaybackStatus
+import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate.Track
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import org.junit.Assert.*
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+
+class PlayerCardSourceTest {
+    private val paused=PlayerClock(PlaybackStatus.PAUSED,0,1000,0f)
+    private fun song(name:String="A",art:Int?=1,line:String?=null,session:Long=1)=
+        PlayerReport(session,PlayerSong("music",name,"Singer",120000,"Album",name,art),paused,line)
+    private class Card(encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
+        val events=LinkedBlockingQueue<String>()
+        val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t->t.title?.let{events.add("text:$it")}},
+            {events.add("art:${it.single()}")},{t,b->events.add("item:${t.title}:${b?.single()}")},{},50){1000}
+        fun expect(s:String)=assertEquals(s,events.poll(2,TimeUnit.SECONDS))
+        override fun close()=card.close()
+    }
+
+    @Test fun playerOnlyIgnoresHostFramesAndUsesRecipientTrackForLateAndRevisedArt(){
+        Card().use{f->
+            f.card.setMode(MusicCardMode.PLAYER)
+            f.card.sessions(listOf(song(art=null)));f.expect("item:A:null")
+            f.card.update(Track(title="wrong lyric"),true);f.card.noItem()
+            assertTrue(f.events.isEmpty())
+            f.card.sessions(listOf(song(line="one")));f.expect("text:one");f.expect("art:1")
+            f.card.sessions(listOf(song(art=2,line="one")));f.expect("art:2")
+            f.card.sessions(listOf(song("B",2)));f.expect("item:B:2")
+            f.card.sessions(null);f.expect("item::null")
+            f.card.update(Track(title="still not allowed"));assertTrue(f.events.isEmpty())
+            f.card.setMode(MusicCardMode.MIXED);f.card.update(Track(title="host"));f.expect("item:host:null")
+        }
+    }
+
+    @Test fun aLyricUpdateDoesNotReencodeCoverOrCreateAnItem(){
+        val decodes=AtomicInteger()
+        Card{decodes.incrementAndGet();byteArrayOf(it.toByte())}.use{f->
+            f.card.sessions(listOf(song(line="first")));assertTrue(f.events.isEmpty())
+            f.card.setMode(MusicCardMode.PLAYER);f.expect("item:A:1");f.expect("text:first")
+            f.card.sessions(listOf(song(line="second")));f.expect("text:second")
+            f.card.sessions(listOf(song()));f.expect("text:A")
+            assertEquals(1,decodes.get());assertTrue(f.events.isEmpty())
+        }
+    }
+
+    @Test fun pauseAndSeekRecomputeTimedLineAndChangingMediaIdStartsANewItem(){
+        val r=song().copy(lyrics="[00:01.00]one\n[00:02.50]two")
+        Card().use{f->
+            f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(r));f.expect("item:A:1")
+            f.card.sessions(listOf(r.copy(clock=paused.copy(position=2500))));f.expect("text:two")
+            f.card.sessions(listOf(r.copy(clock=paused.copy(position=1000))));f.expect("text:one")
+            f.card.sessions(listOf(r.copy(song=r.song.copy(mediaId="other"),lyrics=null)));f.expect("item:A:1")
+        }
+    }
+    @Test fun choosePlayingSessionInSystemPriorityOrder(){
+        val a=song(session=1)
+        val b=song("B",session=2).copy(clock=paused.copy(status=PlaybackStatus.PLAYING))
+        val c=song("C",session=3).copy(clock=b.clock)
+        assertSame(b,activePlayer(listOf(a,b,c)))
+        assertSame(c,activePlayer(listOf(c,b,a)))
+        assertSame(a,activePlayer(listOf(a)))
+        assertNull(activePlayer(listOf(a.copy(clock=paused.copy(status=PlaybackStatus.STOPPED)))))
+    }
+    @Test fun switchCancelsUnfinishedOldCoverAndMixedModeStillUsesHostText(){
+        val started=CountDownLatch(1);val finish=CountDownLatch(1);val done=CountDownLatch(1)
+        Card{n->if(n==9){started.countDown();finish.await(2,TimeUnit.SECONDS);done.countDown()};byteArrayOf(n.toByte())}.use{f->
+            f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(song(art=9)))
+            assertTrue(started.await(2,TimeUnit.SECONDS))
+            f.card.setMode(MusicCardMode.MIXED);f.expect("item::null")
+            f.card.update(Track(title="host"));f.expect("item:host:null")
+            finish.countDown();assertTrue(done.await(2,TimeUnit.SECONDS));f.card.replay();f.expect("item:host:null")
+            assertTrue(f.events.isEmpty())
+        }
+    }
+    @Test fun lrcSupportsMultipleTimestampsOffsetSeekPauseAndPlaybackSpeed(){
+        val lyrics=TimedLyrics.parse("[ar:artist]\n[offset:+500]\n[00:01.00][00:03.000]one\n[00:04.5]two")
+        val clock=PlayerClock(PlaybackStatus.PLAYING,0,1000,2f)
+        assertEquals(TimedLyrics.Display(null,250),lyrics.display(clock,1000))
+        assertEquals(TimedLyrics.Display("one",1000),lyrics.display(clock,1250))
+        assertEquals(TimedLyrics.Display("one",null),lyrics.display(paused.copy(position=2500),9000))
+        assertEquals(TimedLyrics.Display("two",null),lyrics.display(clock,3000))
+        assertNull(TimedLyrics.parse("An album description").display(clock,9000).line)
+    }
+}

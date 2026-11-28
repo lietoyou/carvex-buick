@@ -4,6 +4,19 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NowPlayingUpdateTest {
+    @Test fun replacementPairsNewTitleAndFileIdInOneUpdateOrFallsBackToText(){
+        val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
+        val p=NowPlayingPublisher{sent.add(it)}
+        p.linkReady(true)
+        p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf(),26 to byteArrayOf())))))
+        sent.clear()
+        p.replaceItem(NowPlayingUpdate.Track(title="B")){p.announceArtwork(140)}
+        val fields=IapWire.parseFieldList(sent.single().single().second).ordered.toMap()
+        assertArrayEquals(byteArrayOf(66,0),fields[1]);assertArrayEquals(byteArrayOf(140.toByte()),fields[26])
+        sent.clear()
+        p.replaceItem(NowPlayingUpdate.Track(title="C")){}
+        assertEquals(listOf(1),IapWire.parseFieldList(sent.single().single().second).ordered.map{it.first})
+    }
     @Test fun coverIsBoundToTheCurrentItemAndNeverLeakedAfterClearOrUnsubscribe(){
         val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
         val p=NowPlayingPublisher{sent.add(it);true}

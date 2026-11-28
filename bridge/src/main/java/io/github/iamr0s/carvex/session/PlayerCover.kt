@@ -7,12 +7,13 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Process
+import android.util.Size
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
-internal data class CarWithCover(val bitmap:Bitmap?,val generation:Int,val data:ByteArray?,val uri:Uri?) {
+internal data class PlayerCover(val bitmap:Bitmap?,val generation:Int,val uri:Uri?,val owner:String) {
     private fun encodeBitmap(src:Bitmap):ByteArray? {
         if(src.isRecycled||!validSize(src.width,src.height))return null
         val scale=minOf(1.0,320.0/maxOf(src.width,src.height))
@@ -24,10 +25,21 @@ internal data class CarWithCover(val bitmap:Bitmap?,val generation:Int,val data:
         }finally{if(scaled!==src)scaled.recycle()}
     }
     fun encode(context:Context):ByteArray?{
-        bitmap?.let{if(!it.isRecycled&&it.generationId==generation)encodeBitmap(it)?.let{return it}}
-        val raw=data?:uri?.let{
+        fun embedded()=bitmap?.takeIf{!it.isRecycled && it.generationId==generation}?.let(::encodeBitmap)
+        // A copy already published in the same metadata is usable before a CDN responds.
+        if(uri?.scheme=="https")embedded()?.let{return it}
+        val fromAddress=runCatching{encodeAddress(context)}.getOrNull()
+        return fromAddress ?: embedded()
+    }
+    private fun encodeAddress(context:Context):ByteArray?{
+        val raw=uri?.let{
             if(it.scheme=="https")return@let download(it.toString())
-            if(context.checkUriPermission(it,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)!=PackageManager.PERMISSION_GRANTED)return null
+            if(it.scheme!="content")return null
+            val granted=context.checkUriPermission(it,Process.myPid(),Process.myUid(),Intent.FLAG_GRANT_READ_URI_PERMISSION)==PackageManager.PERMISSION_GRANTED
+            val provider=it.authority?.let{a->context.packageManager.resolveContentProvider(a,0)}
+            if(!granted && provider?.packageName!=owner && it.authority!="media")return null
+            val thumb=runCatching{context.contentResolver.loadThumbnail(it,Size(320,320),null)}.getOrNull()
+            if(thumb!=null)try{encodeBitmap(thumb)?.let{return it}}finally{thumb.recycle()}
             context.contentResolver.openInputStream(it)?.use(::limited)
         }?:return null
         val options=BitmapFactory.Options().apply{inJustDecodeBounds=true}
@@ -72,17 +84,6 @@ internal data class CarWithCover(val bitmap:Bitmap?,val generation:Int,val data:
                 if(connection.responseCode!=200||connection.contentLengthLong>INPUT_LIMIT)return null
                 connection.inputStream.use(::limited)
             }finally{connection.disconnect()}
-        }
-        fun from(intent:Intent):CarWithCover?{
-            val cover=intent.extras?.get("cover")
-            val bitmap=(cover as? Bitmap)?.takeUnless{it.isRecycled}
-            val data=(cover as? ByteArray)?.takeIf{it.size in 1..INPUT_LIMIT}
-            val uri=sequenceOf(cover as? Uri,intent.getStringExtra("coverUrl")?.takeIf{it.length in 1..4096}?.let(Uri::parse))
-                .filterNotNull().firstNotNullOfOrNull{
-                    if(it.scheme=="content"&&!it.authority.isNullOrEmpty()&&it.userInfo==null)it
-                    else secureCoverAddress(it.toString())?.let{secure->Uri.parse(secure.toString())}
-                }
-            return if(bitmap==null&&data==null&&uri==null)null else CarWithCover(bitmap,bitmap?.generationId?:0,data,uri)
         }
     }
 }

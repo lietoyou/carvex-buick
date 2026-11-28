@@ -50,6 +50,7 @@ import io.github.iamr0s.carvex.ui.model.Method
 import io.github.iamr0s.carvex.ui.model.ThemeMode
 import io.github.iamr0s.carvex.ui.model.UiState
 import io.github.iamr0s.carvex.R
+import io.github.iamr0s.carvex.session.MusicCardMode
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.ui.tool.LocalAppInsets
@@ -89,6 +90,24 @@ fun SettingsPage(
             var navCard by remember(projection){mutableStateOf(projection.navigationCard)}
             Panel {
                 SwitchRow(stringResource(R.string.navigation_card),navCard){navCard=it;projection.navigationCard=it}
+            }
+            SectionLabel(stringResource(R.string.music_card_options))
+            Panel {
+                var mode by remember(projection){mutableStateOf(projection.musicCardMode)}
+                SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth().padding(horizontal=12.dp,vertical=6.dp)){
+                    MusicCardMode.entries.forEachIndexed{index,choice->
+                        SegmentedButton(selected=mode==choice,onClick={projection.musicCardMode=choice;mode=choice},
+                            shape=SegmentedButtonDefaults.itemShape(index,MusicCardMode.entries.size)){
+                            Text(stringResource(if(choice==MusicCardMode.MIXED)R.string.music_card_mixed else R.string.music_card_player))
+                        }
+                    }
+                }
+                val settings=android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                ListItem(headlineContent={Text(stringResource(R.string.player_artwork_access))},
+                    trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)},
+                    modifier=Modifier.clickable {
+                        runCatching{context.startActivity(settings)}
+                    })
             }
             Panel {
                 ListItem(headlineContent = { Text(stringResource(R.string.paper_title)) },

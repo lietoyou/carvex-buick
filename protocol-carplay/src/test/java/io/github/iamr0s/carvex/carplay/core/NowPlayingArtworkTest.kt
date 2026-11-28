@@ -55,6 +55,14 @@ class NowPlayingArtworkTest {
         assertEquals(listOf(4,2,4),p.commands());p.art.reply(129,1);p.art.reply(129,5)
         p.art.reply(130,1);assertArrayEquals(byteArrayOf(130.toByte(),192.toByte(),3),p.file.last())
     }
+    @Test fun preparedCoverOnNextItemGetsNewIdWithoutAnEmptyFile(){
+        val p=Peer();p.art.subscription(true);p.art.update(byteArrayOf(7),newItem=true)
+        p.art.reply(128,5)
+        p.art.update(byteArrayOf(7),newItem=true)
+        assertEquals(listOf(128,129),p.ids)
+        assertEquals(listOf(4,4),p.commands())
+        assertTrue(p.file.all{java.nio.ByteBuffer.wrap(it,2,8).long==1L})
+    }
     @Test fun emptyArtworkStaysEmptyUntilARealImageAndRejectionOrTimeoutDoesNotBlockIt(){
         for(mode in listOf("accepted","rejected","timeout")){
             val p=Peer();p.art.subscription(true);p.art.update(null)

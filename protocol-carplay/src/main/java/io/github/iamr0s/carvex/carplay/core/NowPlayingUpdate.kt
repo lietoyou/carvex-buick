@@ -210,6 +210,14 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
     }
     private fun be32(b:ByteArray):Long=((b[0].toLong() and 255) shl 24) or ((b[1].toLong() and 255) shl 16) or
         ((b[2].toLong() and 255) shl 8) or (b[3].toLong() and 255)
+    /** The artwork announcement already carries the subscribed text fields. Do not
+     * open the new card with a separate text-only update when its image is ready. */
+    @Synchronized internal fun replaceItem(track:NowPlayingUpdate.Track,offer:()->Unit){
+        NowPlayingUpdate.fields(track)
+        snapshot=track;artworkId=null
+        offer()
+        if(artworkId==null)send(track)
+    }
     @Synchronized fun update(delta:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean {
         // Validate even before a subscriber exists, so bad ranges are never cached.
         NowPlayingUpdate.fields(delta)

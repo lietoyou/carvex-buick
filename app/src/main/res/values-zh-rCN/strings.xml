@@ -1,4 +1,8 @@
 <resources>
+    <string name="player_artwork_access">播放器访问授权</string>
+    <string name="music_card_options">音乐卡片选项</string>
+    <string name="music_card_mixed">混合来源</string>
+    <string name="music_card_player">仅播放器</string>
     <string name="app_name">CarVeX</string>
     <string name="device_connected">%1$s 已连接</string>
     <string name="device_disconnected">%1$s 已断开连接</string>

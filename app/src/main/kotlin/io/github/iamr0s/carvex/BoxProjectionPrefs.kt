@@ -1,12 +1,23 @@
 package io.github.iamr0s.carvex
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import io.github.iamr0s.carvex.session.CanvasLayout
 import io.github.iamr0s.carvex.session.CanvasSize
+import io.github.iamr0s.carvex.session.MusicCardMode
 
 internal class BoxProjectionPrefs(private val context: Context) {
     private val prefs=context.getSharedPreferences("box_projection",Context.MODE_PRIVATE)
+    var musicCardMode:MusicCardMode
+        get()=if(prefs.getString("musicCardMode",null)==MusicCardMode.PLAYER.name)MusicCardMode.PLAYER else MusicCardMode.MIXED
+        set(value){prefs.edit{putString("musicCardMode",value.name)}}
+    fun observeMusicMode(change:(MusicCardMode)->Unit):AutoCloseable{
+        val listener=SharedPreferences.OnSharedPreferenceChangeListener{_,key->if(key=="musicCardMode" || key==null)change(musicCardMode)}
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        change(musicCardMode)
+        return AutoCloseable{prefs.unregisterOnSharedPreferenceChangeListener(listener)}
+    }
     var navigationCard:Boolean
         get()=prefs.getBoolean("navigationCard",true)
         set(value){prefs.edit().putBoolean("navigationCard",value).apply()}

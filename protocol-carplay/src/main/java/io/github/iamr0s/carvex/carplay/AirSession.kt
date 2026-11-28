@@ -1072,6 +1072,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         nowPlayingPublisher.update(track,replaceMedia)
     private fun runtimeArtworkSubscription(wanted:Boolean)=runtime.artworkSubscription(wanted)
     fun nowPlayingArtwork(bytes:ByteArray?){if(modes3B&&!stopping)runtime.artwork(bytes)}
+    fun nowPlayingItem(track:NowPlayingUpdate.Track,bytes:ByteArray?){if(modes3B&&!stopping)runtime.musicItem(track,bytes)}
     /** Firmware message 5201. The caller must have an active 5200 subscription. */
     val navigationSubscription get()=runtime.navigation
     fun navigationRouteUpdate(sub:NavigationGuidance.Start,values:List<Pair<Int,ByteArray>>):Boolean =
