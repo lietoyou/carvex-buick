@@ -125,6 +125,7 @@ object BridgeStore {
     private val logState=MutableStateFlow<List<String>>(emptyList())
     private val sessionStartup=mutableListOf<String>()
     private val audioEvidence=linkedMapOf<String,String>()
+    private val mediaTransitions=ArrayDeque<String>()
     private val artworkEvidence=ArrayDeque<String>()
     private const val NIGHT_HISTORY_LIMIT=128
     private const val NIGHT_HISTORY_PREF="receiver_night_history"
@@ -236,7 +237,7 @@ object BridgeStore {
     }
     @Synchronized fun update(id:String,transform:(SessionState)->SessionState){if(mutable.value.id==id)mutable.value=transform(mutable.value)}
     @Synchronized fun begin(attempt:Int):String {
-        sessionStartup.clear();audioEvidence.clear();artworkEvidence.clear()
+        sessionStartup.clear();audioEvidence.clear();mediaTransitions.clear();artworkEvidence.clear()
         val id=UUID.randomUUID().toString().take(8);mutable.value=SessionState(id=id,stage=Stage.HOST,attempt=attempt);return id
     }
     @Synchronized fun idle(){mutable.value=SessionState()}
@@ -266,6 +267,18 @@ object BridgeStore {
                 if(artworkEvidence.size==192)artworkEvidence.removeFirst()
                 artworkEvidence.addLast(line)
             }
+            // Preserve ordering across STOP/START. Packet and screen traffic must not evict a handoff.
+            if(message.startsWith("MainAudio ")||message.startsWith("Resource modes applied resource=2 ")||
+                message.startsWith("Vehicle HFP ")||message.startsWith("Music host PCM first nonzero block")||
+                message.startsWith("Audio first RTP category=1 ")||
+                (message.startsWith("Compressed RTP category=1 ") && " packets=1;" in message)||
+                message.startsWith("Audio category=1 release not confirmed:")||
+                message.startsWith("Audio host state observed category=1 ")||message.startsWith("CarPlay audio SETUP category=1 ")||
+                message.startsWith("Audio SETUP accepted category=1 ")||message.startsWith("Audio TEARDOWN accepted category=1 ")||
+                message.startsWith("Host-follow audio category=1 failed:")||message.startsWith("CarWith audio categories=")){
+                if(mediaTransitions.size==128)mediaTransitions.removeFirst()
+                mediaTransitions.addLast(line)
+            }
             val relevant=message.startsWith("Audio category=")||message.startsWith("CarPlay audio SETUP")||
                     message.startsWith("CarWith audio")||message.startsWith("CarPlay audio category=")||
                     message.startsWith("Compressed RTP")||message.startsWith("Compressed audio")||
@@ -286,7 +299,7 @@ object BridgeStore {
         return line
     }
     @Synchronized fun clearLogs(){
-        logGeneration++;logState.value=emptyList();sessionStartup.clear();audioEvidence.clear();artworkEvidence.clear()
+        logGeneration++;logState.value=emptyList();sessionStartup.clear();audioEvidence.clear();mediaTransitions.clear();artworkEvidence.clear()
         nightEvidence=emptyList()
         if(::context.isInitialized)context.getSharedPreferences(NIGHT_HISTORY_PREF,Context.MODE_PRIVATE)
             .edit().remove("lines").apply()
@@ -337,7 +350,8 @@ object BridgeStore {
     private data class LogSnapshot(val generation:Long,val session:SessionState,
         val evidence:List<String>,val recent:List<String>)
     private fun logSnapshot()=synchronized(this){
-        LogSnapshot(logGeneration,mutable.value,(sessionStartup+audioEvidence.values+artworkEvidence+nightEvidence).distinct(),logState.value)
+        // Keep the event ring before keyed summaries when several records share a timestamp.
+        LogSnapshot(logGeneration,mutable.value,(sessionStartup+mediaTransitions+audioEvidence.values+artworkEvidence+nightEvidence).distinct(),logState.value)
     }
 
     /** Read on an IO dispatcher. Copy only memory under the live-state monitor. */

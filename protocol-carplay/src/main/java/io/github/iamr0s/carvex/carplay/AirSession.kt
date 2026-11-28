@@ -14,6 +14,7 @@ import java.nio.*
 
 data class Screen(val width:Int,val height:Int,val fps:Int,val uuid:String?,val touchId:String?,val touch:HidTouch?)
 interface CarPlayAudioStream:NegotiatedAudioTransport {
+    fun closeForHostStop()
     suspend fun awaitTeardown()
 }
 class AirSession(private val context:Context,private val path:NetworkPath,private val bootstrap:WifiBootstrap,
@@ -922,7 +923,16 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         return synchronized(commandLock){when(p["type"]){
             "changeModes"->{
                 val params=p["params"] as? Map<*,*>?:return 400 to byteArrayOf()
-                val proposed=screenModes.propose(params)?:run{
+                val proposed=screenModes.propose(params)
+                val entries=params["resources"] as? List<*>
+                val main=entries?.filterIsInstance<Map<*,*>>()?.firstOrNull{(it["resourceID"] as? Number)?.toDouble()==2.0}
+                if(main!=null){
+                    fun number(key:String)=main[key] as? Number
+                    log("MainAudio receiver request transfer=${number("transferType")} priority=${number("transferPriority")}"+
+                        " take=${number("takeConstraint")} borrow=${number("borrowConstraint")} resources=${entries.size}"+
+                        " applicable=${proposed!=null}")
+                }
+                if(proposed==null){
                     log("changeModes declined: unsupported resource request; ownership unchanged, no modesChanged")
                     return 200 to Plist.encode(mapOf("status" to 1))
                 }
@@ -1135,9 +1145,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         var microphone:CarPlayMicReceiver?=null
         val owned=java.util.concurrent.atomic.AtomicBoolean(false)
         val released=java.util.concurrent.atomic.AtomicBoolean(false)
+        val hostMediaStopped=java.util.concurrent.atomic.AtomicBoolean(false)
         val transportRef=java.util.concurrent.atomic.AtomicReference<NegotiatedAudioTransport?>()
         val receiverFeedback=if(route==CarPlayAudioPlan.media)MusicReceiverFeedback(id) else null
-        suspend fun finishClose(needsTeardown:Boolean){
+        suspend fun finishClose(needsTeardown:Boolean,hostStop:Boolean=false){
             if(receiverFeedback!=null)musicFeedback.compareAndSet(receiverFeedback,null)
             // A cancelled SETUP must still return its main-audio reservation and finish
             // the closing barrier. RTSP retains its own bounded response timeout.
@@ -1148,7 +1159,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 if(category==1||category==3){
                     audioOwnershipLock.lock()
                     try{
-                        if(owned.compareAndSet(true,false)&&mainAudioUsers.decrementAndGet()==0&&!stopping)audioOwnership.releaseOwn()
+                        if(owned.compareAndSet(true,false)&&mainAudioUsers.decrementAndGet()==0&&!stopping)
+                            audioOwnership.lastStreamClosed(hostMediaStopped=hostStop)
                     }finally{audioOwnershipLock.unlock()}
                 }
             }catch(t:Throwable){closeError=t}
@@ -1206,11 +1218,11 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 " controlPort="+(description["controlPort"]?:"absent")+
                 " input="+(description["input"]?:"absent")+" dataPort="+(description["dataPort"]?:"none")+
                 " offeredRED="+offeredRed)
-            log("${"CarPlay audio SETUP category="}${category}${" type="}${route.type}${"/"}${route.purpose}${" codec="}${candidate.codec}${" "}${format.rate}${"/"}${format.channels}${"; receiver raw-AU profile"}")
             // 音频流与屏幕流同一条连接 URL（固件：'stup' 不设自己的 URL，回落到连接 URL）。
             check(stillWanted()){"Host already withdrew audio demand"}
             if((category==1||category==3)&&!audioOwnership.allowsMainSend())throw MainAudioOwnership.ReceiverHeld()
             setupAttempted=true
+            log("CarPlay audio SETUP category=$category type=${route.type}/${route.purpose} codec=${candidate.codec} ${format.rate}/${format.channels}; requesting")
             val response=control.plist("SETUP",connectionPath?:"/",mapOf("streams" to listOf(description)))
             check(!stopping){"Audio session stopping"}
             val stream=(response["streams"] as? List<*>)?.filterIsInstance<Map<*,*>>()?.singleOrNull{(it["type"] as? Number)?.toInt()==route.type}
@@ -1257,7 +1269,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             }
             val releaseStream:()->Unit={
                 if(released.compareAndSet(false,true)&&audioStreams.beginClose(lease)){
-                    scope.launch{finishClose(needsTeardown=true)}
+                    val hostStop=hostMediaStopped.get()
+                    scope.launch{finishClose(needsTeardown=true,hostStop=hostStop)}
                 }
             }
             val transport=if(candidate.codec==CarPlayAudioPlan.Codec.PCM16)
@@ -1274,7 +1287,13 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             resources.own(combined)
             return object:CarPlayAudioStream,NegotiatedAudioTransport by combined {
                 private val closed=java.util.concurrent.atomic.AtomicBoolean(false)
-                override fun close(){if(closed.compareAndSet(false,true))resources.release(combined)}
+                private fun close(hostStop:Boolean){
+                    if(!closed.compareAndSet(false,true))return
+                    hostMediaStopped.set(hostStop && modes3B && category==1)
+                    resources.release(combined)
+                }
+                override fun close()=close(false)
+                override fun closeForHostStop()=close(true)
                 override suspend fun awaitTeardown()=audioStreams.awaitClose(lease)
             }
         }catch(t:Exception){

@@ -75,6 +75,28 @@ class DiagnosticLogTextTest {
         assertEquals(all, DiagnosticLogText.retain(all))
     }
 
+    @Test fun interruptedMediaEvidenceSurvivesTrafficInOrderIncludingRepeatedStarts() {
+        BridgeStore.clearLogs()
+        val id=BridgeStore.begin(1)
+        val start="Audio host state observed category=1 state=1"
+        val events=listOf("Vehicle HFP source=profile state=connected",start,"Audio SETUP accepted category=1 type=100",
+            "Audio host state observed category=1 state=0","Vehicle HFP audio=connected; audio link only",
+            "MainAudio host media STOP; preserving negotiated owner=ours","Audio TEARDOWN accepted category=1 type=100/media",
+            "Vehicle HFP audio=disconnected; audio link only",start,"Music host PCM first nonzero block for activation",
+            "MainAudio SETUP deferred: receiver holds main audio; take=500","Audio first RTP category=1 type=100",
+            "Compressed RTP category=1 type=100 codec=AAC_LC packets=1; audible acceptance pending")
+        try{
+            repeat(225){BridgeStore.log(id,"startup $it")}
+            events.forEachIndexed{i,event->BridgeStore.log(id,"$event marker=$i")}
+            repeat(2050){BridgeStore.log(id,"Media window hostBlocks=$it")}
+            fun markers()=BridgeStore.export().lineSequence().filter{"[$id]" in it && " marker=" in it}
+                .map{it.substringAfter("[$id] ")}.toList()
+            assertEquals(events.mapIndexed{i,event->"$event marker=$i"},markers())
+            BridgeStore.clearLogs()
+            assertTrue(markers().isEmpty())
+        }finally{BridgeStore.clearLogs();BridgeStore.idle()}
+    }
+
     @Test fun exportIncludesDiskHistoryAndPendingMemoryWithoutDuplicateRows() {
         val disk = (0 until 2700).map(::line)
         val recent = (1000 until 3000).map(::line)

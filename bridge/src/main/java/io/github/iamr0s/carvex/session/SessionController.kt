@@ -162,7 +162,9 @@ class SessionController(
         val mediaBlocks=AtomicLong()
         val mediaNonzero=AtomicLong()
         val audio=r.own(HostAudioBridge(log={BridgeStore.log(id,it)}));audioBridge=audio
-        val follower=if(modes3B)r.own(HostAudioFollower(audio::receive)) else null
+        val follower=if(modes3B)r.own(HostAudioFollower(audio::receive,firstMediaPcm={format,size->
+            BridgeStore.log(id,"Music host PCM first nonzero block for activation source=${format.rate}/${format.channels} bytes=$size; before forwarding")
+        },recoveryLog={BridgeStore.log(id,it)})) else null
         val onDemandMic=AtomicBoolean(false)
         val micListener=AtomicBoolean(false)
         val micQueryLogged=AtomicReference<String?>()
@@ -273,7 +275,7 @@ class SessionController(
                 if(category==1){mediaBlocks.incrementAndGet();if(nonzero)mediaNonzero.incrementAndGet()}
                 audioProbeSamples.trySend(AudioProbeSample(category,rate,channels,data.size,nonzero))
                 val pcmFormat=PcmFormat(rate,channels,encoding)
-                if(category==1 && encoding==2 && pcmFormat.accepts(data.size) && nonzero && nonzeroMusicSeen.compareAndSet(false,true)){
+                if(follower==null && category==1 && encoding==2 && pcmFormat.accepts(data.size) && nonzero && nonzeroMusicSeen.compareAndSet(false,true)){
                     BridgeStore.log(id,"Music host PCM first nonzero block source=$rate/$channels bytes=${data.size}; before conversion")
                 }
                 val entries=receiverAudio.get()
@@ -283,7 +285,7 @@ class SessionController(
                     val matches=AudioCapabilities.playback(entries,pcmFormat)
                     BridgeStore.log(id,"${"Audio category="}${category}${" PCM "}${rate}${" Hz channels="}${channels}${" playback matches="}"+matches.size+"; stream purpose and RTP profile still require verification")
                 }
-                if(follower!=null)follower.pcm(data,category,pcmFormat)
+                if(follower!=null)follower.pcm(data,category,pcmFormat,nonzero)
                 else if(startAudio.get()?.invoke(category,data,pcmFormat)!=true)audio.receive(data,category,pcmFormat)
             }
             override fun audioState(category:Int,state:Int){if(!ended.get()){
@@ -686,7 +688,7 @@ class SessionController(
             override fun voice(action:String):Boolean=directVoiceAction(action)
             override fun warn(message:String){BridgeStore.update(id){s->s.copy(warning=BridgeStore.redact(message))}}
         }
-        val runner=CarPlayRunner(context,o,r,carPlayHost,modes3B)
+        val runner=CarPlayRunner(context,o,r,carPlayHost,modes3B){busy->follower?.handsFreeAudio(busy)}
             val pendingSourceEof=AtomicReference<Throwable?>(null)
             val sourceFailure=AtomicReference<(Throwable)->Unit>({error->
                 if(generateSequence(error){it.cause}.any{it is java.io.EOFException})pendingSourceEof.compareAndSet(null,error)
@@ -845,12 +847,13 @@ class SessionController(
                         air.createAudio(category,format,if(category==3 && onDemandMic.get()){pcm,source->
                             follower.microphoneWanted() && audio.microphone(pcm,source)
                         }else null,current)
-                    },attach={audio.attach(it);reportAudio()},retire={
-                        audio.detach(it);reportAudio();it.awaitTeardown()
+                    },attach={audio.attach(it);reportAudio()},retire={stream,hostStopped->
+                        if(hostStopped)stream.closeForHostStop()
+                        audio.detach(stream);reportAudio();stream.awaitTeardown()
                     },onError={category,t->
                         BridgeStore.log(id,"Host-follow audio category=$category failed: ${t.message}; other types retained")
                         reportAudio("分类 $category：${t.message?:t.javaClass.simpleName}")
-                    })
+                    },mediaReady={it.ready})
                     BridgeStore.log(id,"Host-follow audio armed; no prewarm; music=${HostAudioFollower.musicRoute.label} navigation=101/default speech=100/speechRecognition")
                     reportAudio()
                 }

@@ -93,6 +93,11 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
             state=State.OURS;announced=true;log("MainAudio owner=ours; own hold announced and accepted")
         }
     }
+    suspend fun lastStreamClosed(hostMediaStopped:Boolean){
+        // Withdrawing host PCM retires the stream, not the negotiated main-audio resource.
+        if(hostMediaStopped)log("MainAudio host media STOP; preserving negotiated owner="+state().name.lowercase())
+        else releaseOwn()
+    }
     /** Drop our hold on main audio; ownership goes back to unknown for the next attempt. */
     suspend fun releaseOwn(){
         synchronized(this){

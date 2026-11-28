@@ -14,11 +14,18 @@ import java.util.concurrent.atomic.AtomicBoolean
 
 /** Read-only; the WiAP socket and the phone's hands-free profile have separate lifetimes. */
 @SuppressLint("MissingPermission")
-class VehicleHandsFreeMonitor(private val context:Context,private val target:String,private val log:(String)->Unit):AutoCloseable {
+class VehicleHandsFreeMonitor(private val context:Context,private val target:String,private val log:(String)->Unit,
+    private val audioChanged:(Boolean)->Unit={}):AutoCloseable {
     private val closed=AtomicBoolean()
     private var registered=false
     private val adapter=context.getSystemService(BluetoothManager::class.java)?.adapter
     private var profile:BluetoothProfile?=null
+    private var audioBusy:Boolean?=null
+    @Synchronized private fun audioState(busy:Boolean){
+        if(closed.get() || busy==audioBusy)return
+        audioBusy=busy
+        audioChanged(busy)
+    }
     private val changes=object:BroadcastReceiver(){
         @Suppress("DEPRECATION")
         override fun onReceive(context:Context,intent:Intent){
@@ -27,7 +34,10 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
             if(!runCatching{peer.address.equals(target,true)}.getOrDefault(false))return
             val state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1)
             when(intent.action){
-                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED->report("change",state)
+                BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED->{
+                    report("change",state)
+                    if(state==BluetoothProfile.STATE_DISCONNECTED)audioState(false)
+                }
                 BluetoothHeadset.ACTION_AUDIO_STATE_CHANGED->{
                     val label=when(state){
                         BluetoothHeadset.STATE_AUDIO_CONNECTED->"connected"
@@ -36,6 +46,10 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
                         else->"unknown"
                     }
                     log("Vehicle HFP audio=$label; audio link only")
+                    when(state){
+                        BluetoothHeadset.STATE_AUDIO_CONNECTING,BluetoothHeadset.STATE_AUDIO_CONNECTED->audioState(true)
+                        BluetoothHeadset.STATE_AUDIO_DISCONNECTED->audioState(false)
+                    }
                 }
             }
         }
@@ -69,7 +83,12 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
             override fun onServiceConnected(kind:Int,proxy:BluetoothProfile){
                 synchronized(this@VehicleHandsFreeMonitor){
                     if(closed.get())runCatching{adapter?.closeProfileProxy(kind,proxy)}
-                    else {profile=proxy;snapshot("profile")}
+                    else {
+                        profile=proxy;snapshot("profile")
+                        if(audioBusy==null && proxy is BluetoothHeadset)
+                            runCatching{proxy.isAudioConnected(adapter?.getRemoteDevice(target)?:return@runCatching null)}
+                                .getOrNull()?.let(::audioState)
+                    }
                 }
             }
             override fun onServiceDisconnected(kind:Int){

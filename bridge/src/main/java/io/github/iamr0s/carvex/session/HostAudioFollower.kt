@@ -11,15 +11,22 @@ import kotlinx.coroutines.launch
 /** One worker per wire type, one demand snapshot per host activation. Binder never waits for RTSP. */
 internal class HostAudioFollower(
     private val forward:(ByteArray,Int,PcmFormat)->Unit,
-    private val nanoTime:()->Long=System::nanoTime
+    private val nanoTime:()->Long=System::nanoTime,
+    private val firstMediaPcm:(PcmFormat,Int)->Unit={_,_->},
+    private val recoveryLog:(String)->Unit={}
 ):AutoCloseable {
-    private class Request(val category:Int)
+    private class Request(val category:Int){
+        var sawNonzero=false
+        var mediaReady:(()->Boolean)?=null
+        var repaired=false
+    }
     private data class Block(val data:ByteArray,val format:PcmFormat,val time:Long)
     private class Slot {
         val changes=Channel<Unit>(Channel.CONFLATED)
         var wanted:Request?=null
         var installed:Request?=null
         var awaitingOwner:Request?=null
+        var repair:Request?=null
         var pending:Block?=null
     }
     companion object {
@@ -30,6 +37,7 @@ internal class HostAudioFollower(
     private val reported=BooleanArray(4)
     private val formats=arrayOf(null,PcmFormat(48000,2),PcmFormat(24000,1),PcmFormat(24000,1))
     private var microphone=false
+    private var handsFreeBusy=false
     private var closed=false
     private var started=false
     private var ownerReturns=0L
@@ -43,7 +51,23 @@ internal class HostAudioFollower(
         }
     }
 
-    private fun wanted(category:Int)=reported[category] || category==3 && microphone
+    private fun wanted(category:Int):Boolean {
+        if(category==1 && handsFreeBusy){
+            val slot=slots.getValue(types.getValue(1))
+            // SCO blocks new music, not an already attached stream. Its STOP still belongs to the host.
+            return reported[1] && slot.installed?.category==1 && slot.installed===slot.wanted
+        }
+        return reported[category] || category==3 && microphone
+    }
+    @Synchronized fun handsFreeAudio(busy:Boolean){
+        if(closed || busy==handsFreeBusy)return
+        handsFreeBusy=busy
+        val slot=slots.getValue(types.getValue(1))
+        val waiting=reported[1] && slot.wanted?.category!=1
+        update(1)
+        if(!busy && waiting && slot.wanted?.category==1)
+            recoveryLog("MainAudio auto-resume: HFP audio released; host still requests music, checking ownership")
+    }
     private fun update(category:Int){
         val type=types.getValue(category)
         val slot=slots.getValue(type)
@@ -52,7 +76,9 @@ internal class HostAudioFollower(
         val next=previous?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
         if(previous==next)return
         slot.wanted=next?.let(::Request)
+        slot.installed=null
         slot.awaitingOwner=null
+        slot.repair=null
         slot.pending=null
         slot.changes.trySend(Unit)
     }
@@ -68,13 +94,25 @@ internal class HostAudioFollower(
         microphone=state==1
         update(3)
     }
-    @Synchronized fun pcm(data:ByteArray,category:Int,format:PcmFormat){
+    @Synchronized fun pcm(data:ByteArray,category:Int,format:PcmFormat,nonzero:Boolean=data.any{it!=0.toByte()}){
         if(closed || category !in types || !format.accepts(data.size))return
         formats[category]=format
         // PCM carries samples, not lifecycle: neither an early nor a late block opens a stream.
         if(!reported[category])return
         val slot=slots.getValue(types.getValue(category))
-        if(slot.wanted?.category!=category)return
+        val target=slot.wanted?.takeIf{it.category==category}?:return
+        if(category==1 && !target.sawNonzero && nonzero){
+            target.sawNonzero=true
+            firstMediaPcm(format,data.size)
+        }
+        if(category==1 && nonzero && !handsFreeBusy && slot.installed===target && !target.repaired &&
+            target.mediaReady?.invoke()==false){
+            target.repaired=true
+            slot.installed=null
+            slot.repair=target
+            recoveryLog("MainAudio auto-repair: host music PCM active, installed sender closed; awaiting old TEARDOWN before SETUP")
+            slot.changes.trySend(Unit)
+        }
         if(slot.wanted===slot.installed)forward(data,category,format)
         else slot.pending=Block(data.copyOf(),format,nanoTime())
     }
@@ -83,7 +121,8 @@ internal class HostAudioFollower(
 
     @Synchronized fun <T:AutoCloseable> start(
         scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean)->T,attach:suspend (T)->Unit,
-        retire:suspend (T)->Unit,onError:(Int,Exception)->Unit
+        retire:suspend (stream:T,hostStopped:Boolean)->Unit,onError:(Int,Exception)->Unit,
+        mediaReady:(T)->Boolean={true}
     ){
         check(!started && !closed)
         started=true
@@ -92,11 +131,17 @@ internal class HostAudioFollower(
             var stream:T?=null
             try{
                 for(signal in slot.changes){
-                    if(synchronized(this@HostAudioFollower){attempted===slot.wanted || slot.awaitingOwner!=null})continue
+                    val repairing=synchronized(this@HostAudioFollower){
+                        val repair=slot.repair!=null && slot.repair===slot.wanted
+                        if(!repair && (attempted===slot.wanted || slot.awaitingOwner!=null))return@synchronized null
+                        slot.repair=null
+                        repair
+                    }?:continue
                     val old=stream
                     if(old!=null){
                         stream=null
-                        try{retire(old)} // Includes the receiver's TEARDOWN acknowledgment.
+                        val hostStopped=synchronized(this@HostAudioFollower){!closed && !repairing}
+                        try{retire(old,hostStopped)} // Includes the receiver's TEARDOWN acknowledgment.
                         catch(t:CancellationException){throw t}
                         catch(t:Exception){onError(requireNotNull(attempted).category,t);break}
                     }
@@ -116,6 +161,7 @@ internal class HostAudioFollower(
                             synchronized(this@HostAudioFollower){
                                 if(!closed && slot.wanted===target){
                                     slot.installed=target
+                                    if(target.category==1)target.mediaReady={mediaReady(new)}
                                     slot.pending?.takeIf{nanoTime()-it.time<=100_000_000L}
                                         ?.let{forward(it.data,target.category,it.format)}
                                     slot.pending=null
@@ -137,7 +183,7 @@ internal class HostAudioFollower(
                         val failed=stream
                         if(failed!=null){
                             stream=null
-                            try{retire(failed)}
+                            try{retire(failed,false)}
                             catch(e:CancellationException){throw e}
                             catch(e:Exception){onError(target.category,e);break}
                         }

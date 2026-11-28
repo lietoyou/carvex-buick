@@ -42,6 +42,7 @@ class CarPlayRunner(
     private val resources: Resources,
     private val host: CarPlayHost,
     private val modes3B:Boolean=false,
+    private val handsFreeAudio:(Boolean)->Unit={},
 ) {
     private var handsFree:VehicleHandsFreeMonitor?=null
     fun projectionHandoffCommitted(air:AirSession){
@@ -52,7 +53,7 @@ class CarPlayRunner(
         open:suspend(suspend()->android.bluetooth.BluetoothSocket)->android.bluetooth.BluetoothSocket,
         detect:suspend(()->Unit)->Unit):Pair<android.bluetooth.BluetoothSocket,IapLink>{
         if(modes3B){
-            handsFree=resources.own(VehicleHandsFreeMonitor(context,options.target,host::log)).also{it.start()}
+            handsFree=resources.own(VehicleHandsFreeMonitor(context,options.target,host::log,handsFreeAudio)).also{it.start()}
             return modes3Bluetooth(context,options,resources,host::log,onFailure,open,detect)
         }
         val socket=open{Bootstrap.bluetooth(context,options,resources,host::log)}
