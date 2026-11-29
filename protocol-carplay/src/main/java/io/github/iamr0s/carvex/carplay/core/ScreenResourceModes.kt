@@ -13,13 +13,21 @@ internal fun modesNotificationAfterReply(request:RtspMessage,status:Int,body:Byt
 /** Capability-driven subset for MainScreen(1) and MainAudio(2). Unknown constraints remain rejected. */
 class ScreenResourceModes(private val modes3B:Boolean=false) {
     data class Conditions(val take:Int=100,val borrow:Int=100,val unborrow:Int=100,
-        val loans:List<String> = emptyList())
+        val loans:List<String> = emptyList(),val borrowDeclared:Boolean=false)
     data class State(val owner:Int=1,val permanent:Int=1,val borrowed:Boolean=false,
         val audioOwner:Int=2,val audioPermanent:Int=2,val audioBorrowed:Boolean=false,
         val screenTerms:Conditions=Conditions(),val audioTerms:Conditions=Conditions())
     var state=State();private set
     var navigationActive=false
-    fun audio(phone:Boolean){state=state.copy(audioOwner=if(phone)1 else 2,audioPermanent=if(phone)1 else 2,audioBorrowed=false,audioTerms=Conditions())}
+    fun audioState(phone:Boolean,loan:Boolean=false):State? {
+        val entity=if(phone)1 else 2
+        if(!loan)return state.copy(audioOwner=entity,audioPermanent=entity,audioBorrowed=false,audioTerms=Conditions())
+        if(!modes3B || state.audioPermanent!=2 || state.audioTerms.loans.isNotEmpty())return null
+        if(phone && (state.audioOwner!=2 || state.audioBorrowed || !state.audioTerms.borrowDeclared || state.audioTerms.borrow!=100))return null
+        if(!phone && (state.audioOwner!=1 || !state.audioBorrowed))return null
+        return state.copy(audioOwner=entity,audioBorrowed=phone)
+    }
+    fun audio(phone:Boolean){commit(requireNotNull(audioState(phone)))}
     fun requestedResource(params:Map<*,*>):Int? {
         val entry=((params["resources"] as? List<*>)?.singleOrNull() as? Map<*,*>)?:return null
         val value=entry["resourceID"] as? Number?:return null
@@ -78,7 +86,7 @@ class ScreenResourceModes(private val modes3B:Boolean=false) {
             state.copy(owner=current,permanent=base,borrowed=c.loans.isNotEmpty(),screenTerms=c)
         else state.copy(audioOwner=current,audioPermanent=base,audioBorrowed=c.loans.isNotEmpty(),audioTerms=c)
         return when(type){
-            1->if(permanent==2||admitted(terms.take))owners(2,2,Conditions(take,borrow)) else null
+            1->if(permanent==2||admitted(terms.take))owners(2,2,Conditions(take,borrow,borrowDeclared="borrowConstraint" in r)) else null
             2->if(permanent==2)owners(1,1,Conditions()) else null
             3->when{
                 loan!=null&&loan in terms.loans->state

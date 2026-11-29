@@ -850,10 +850,10 @@ class SessionController(
                         val message="跟随 CarWith · 已建通道 ${audio.categories().sorted()}"+(error?.let{" · $it"}?:"")
                         BridgeStore.update(id){it.copy(audioStatus=message)}
                     }
-                    follower.start(sessionScope,open={category,format,current->
+                    follower.start(sessionScope,open={category,format,current,postHfpResume->
                         air.createAudio(category,format,if(category==3 && onDemandMic.get()){pcm,source->
                             follower.microphoneWanted() && audio.microphone(pcm,source)
-                        }else null,current)
+                        }else null,current,postHfpResume)
                     },attach={audio.attach(it);reportAudio()},retire={stream,hostStopped->
                         if(hostStopped)stream.closeForHostStop()
                         audio.detach(stream);reportAudio();stream.awaitTeardown()

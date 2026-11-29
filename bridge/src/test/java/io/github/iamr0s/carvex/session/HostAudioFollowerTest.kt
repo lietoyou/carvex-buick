@@ -15,15 +15,18 @@ class HostAudioFollowerTest {
         val data=ByteArray(8)
         val firstNonzero=mutableListOf<PcmFormat>()
         val recovery=mutableListOf<String>()
-        val follower=HostAudioFollower({_,category,_->events+="pcm$category"},firstMediaPcm={format,_->firstNonzero+=format},
+        var now=0L
+        val follower=HostAudioFollower({_,category,_->events+="pcm$category"},nanoTime={now},firstMediaPcm={format,_->firstNonzero+=format},
             recoveryLog={recovery+=it})
         var senderReady=true
         var setup:suspend (Int)->Unit={}
+        var acquire:suspend (Int,Boolean)->Unit={_,_->}
         var bind:suspend (Int)->Unit={}
         var teardown:suspend (Int)->Unit={}
         var lastClosed:suspend (Boolean)->Unit={}
-        fun start()=follower.start(scope,open={category,_,current->
-            assertTrue(current());events+="setup$category";setup(category);Wire(category)
+        fun start()=follower.start(scope,open={category,_,current,resume->
+            assertTrue(current());acquire(category,resume);check(current())
+            events+="setup$category";setup(category);Wire(category)
         },attach={bind(it.category);events+="attach${it.category}"},retire={wire,hostStopped->
             events+="close${wire.category}";wire.close()
             if(wire.category==1)lastClosed(hostStopped)
@@ -120,6 +123,36 @@ class HostAudioFollowerTest {
         assertEquals(listOf("setup1","attach1"),events.takeLast(2))
         assertEquals(2,events.count{it=="attach1"})
         assertEquals(1,recovery.size)
+    }
+
+    @Test fun interruptedMusicWaitsForTeardownScoReleaseAndLoanAckBeforeSending()=run {
+        val ack=CompletableDeferred<Unit>()
+        val oldClosed=CompletableDeferred<Unit>()
+        val owner=MainAudioOwnership({}, {borrow->
+            events+=if(borrow)"borrow" else "return"
+            if(borrow)ack.await()
+            true
+        },{true})
+        acquire={category,resume->if(category==1)owner.takeOwn(true,resume)}
+        lastClosed=owner::lastStreamClosed;teardown={if(it==1)oldClosed.await()}
+        start();state(1,1);handsFree(true);state(1,0);owner.receiverDeclared(true,500,100)
+        state(1,1);handsFree(false);state(2,1);follower.pcm(data,1,pcm)
+        assertFalse("borrow" in events);assertFalse("pcm1" in events)
+        oldClosed.complete(Unit);yield()
+        assertEquals("borrow",events.last());assertEquals(1,events.count{it=="setup1"})
+        ack.complete(Unit);yield();follower.pcm(data,1,pcm)
+        assertEquals("pcm1",events.last());assertEquals(2,events.count{it=="attach1"})
+        state(1,0);assertTrue("return" in events);assertFalse(owner.allowsMainSend())
+        assertFalse("close2" in events)
+    }
+
+    @Test fun onlyInterruptedPlaybackCanBorrowAndLateStartsExpire()=run {
+        val resumes=mutableListOf<Boolean>();acquire={_,resume->resumes+=resume}
+        start();handsFree(true);handsFree(false);state(1,1) // Paused before the call.
+        handsFree(true);state(1,0);handsFree(false);now+=100_000_000;state(1,1)
+        handsFree(true);state(1,0);handsFree(false);now+=60_000_000_000;state(1,1)
+        handsFree(true);state(1,0);state(1,1);state(1,0);handsFree(false);state(1,1)
+        assertEquals(listOf(false,true,false,false),resumes)
     }
 
     @Test fun releaseBeforeHostStartOrAfterHostCancellationCannotStartPausedMusic()=run {

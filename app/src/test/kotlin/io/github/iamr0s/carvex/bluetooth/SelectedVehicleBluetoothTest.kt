@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.bluetooth
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.*
 import org.junit.Test
@@ -9,6 +10,15 @@ class SelectedVehicleBluetoothTest {
     private val a = "00:00:00:00:00:0A"
     private val b = "00:00:00:00:00:0B"
 
+    @Test fun missingOrEarlyAclBroadcastCannotStrandAConfirmedLink()=runBlocking {
+        var checks=0;var hints=0
+        assertTrue(awaitClassicLink({++checks==3},1000,5){
+            if(++hints>1)awaitCancellation()
+        })
+        assertEquals(3,checks)
+        assertFalse(awaitClassicLink({false},30,5){awaitCancellation()})
+        assertTrue(awaitClassicLink({true}){error("already connected")})
+    }
     @Test fun connectedButtonStartsSessionWithoutWaitingForAnAclBroadcast() = runBlocking {
         var starts=0
         val bt=prepareSelectedBluetooth(a,{it==a},{error("lookup")},{error("consent")},{error("dial")},{})

@@ -14,7 +14,7 @@ import android.os.Build
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.annotation.RequiresApi
 
@@ -34,25 +34,30 @@ internal suspend fun startAfterVehicle(result: VehicleConnection, awaitLink: sus
     return null
 }
 
+internal suspend fun awaitClassicLink(connected:()->Boolean,timeoutMs:Long=30_000,pollMs:Long=500,
+    awaitHint:suspend ()->Unit):Boolean = withTimeoutOrNull(timeoutMs){
+    while(!connected())withTimeoutOrNull(pollMs){awaitHint()}
+    true
+}==true
+
 @RequiresApi(37)
 @SuppressLint("MissingPermission")
 internal suspend fun awaitSelectedClassic(context:Context,address:String):Boolean {
     val device=context.getSystemService(BluetoothManager::class.java)?.adapter?.getRemoteDevice(address)?:return false
-    val ready=CompletableDeferred<Unit>()
-    fun checkLink(){if(device.isConnected(BluetoothDevice.TRANSPORT_BREDR))ready.complete(Unit)}
+    val hints=Channel<Unit>(Channel.CONFLATED)
     val receiver=object:BroadcastReceiver(){
         override fun onReceive(ctx:Context,intent:Intent){
             val peer=intent.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE,BluetoothDevice::class.java)
             if(intent.action==BluetoothDevice.ACTION_ACL_CONNECTED && device==peer) {
-                try{checkLink()}catch(e:SecurityException){ready.completeExceptionally(e)}
+                hints.trySend(Unit)
             }
         }
     }
     context.registerReceiver(receiver,IntentFilter(BluetoothDevice.ACTION_ACL_CONNECTED),Context.RECEIVER_EXPORTED)
     return try {
-        checkLink() // Includes an ACL that came up before registration.
-        withTimeoutOrNull(30_000){ready.await();true}==true
-    }finally{context.unregisterReceiver(receiver)}
+        // A broadcast can precede the platform state change, or the link can predate registration.
+        awaitClassicLink({device.isConnected(BluetoothDevice.TRANSPORT_BREDR)}){hints.receive()}
+    }finally{context.unregisterReceiver(receiver);hints.cancel()}
 }
 
 internal suspend fun prepareSelectedBluetooth(

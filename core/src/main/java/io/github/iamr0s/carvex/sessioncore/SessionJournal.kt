@@ -10,6 +10,7 @@ import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
 import java.util.concurrent.Executors
 
 data class SavedSessionLog(val key:String,val bytes:Long,val status:String) {
@@ -51,7 +52,7 @@ class SessionJournal internal constructor(private val dir:File):AutoCloseable {
         }}
         refresh()
     } }
-    internal fun begin(k:String,header:()->String)=task{
+    internal fun begin(k:String,includeRecentStarts:Boolean=false,header:()->String)=task{
         check(name.matches("$k.open.txt"))
         key?.let{finishNow(it,"interrupted","Superseded before session end")}
         check(dir.isDirectory || dir.mkdirs())
@@ -60,7 +61,35 @@ class SessionJournal internal constructor(private val dir:File):AutoCloseable {
         key=k
         out=FileOutputStream(f)
         write(header())
+        if(includeRecentStarts){
+            val now=k.substringBefore('-').toLong()
+            entries.value.take(4).filter{now-it.startedMillis in 0..900_000L}.forEach{entry->
+                val detail=try{startupSummary(entry)}catch(_:IOException){"startup details unavailable"}
+                write("Previous connection ${entry.key} archive=${entry.status}: $detail")
+            }
+        }
         current.value=k
+    }
+    // Read only bounded ends, even after a long drive. The archives survive a host force-stop.
+    private fun startupSummary(entry:SavedSessionLog):String {
+        val marker=" [${entry.sessionId}] "
+        return RandomAccessFile(file(entry.key,entry.status),"r").use{input->
+            fun read(size:Int)=ByteArray(size).also{input.readFully(it)}.toString(Charsets.UTF_8)
+            val head=read(minOf(input.length(),96L*1024).toInt())
+            val tail=if(input.filePointer==input.length())"" else {
+                input.seek(maxOf(input.filePointer,input.length()-16L*1024));read((input.length()-input.filePointer).toInt())
+            }
+            var stage="not recorded";var record=false;var failure:String?=null
+            for(line in (head+"\n"+tail).lineSequence()){
+                val event=line.substringAfter(marker,"")
+                when{
+                    event.startsWith("stage ")->stage=event.removePrefix("stage ").take(32)
+                    event.startsWith("Receiver video RECORD accepted")->record=true
+                    event.startsWith("failure: ")->failure=event.removePrefix("failure: ").take(160)
+                }
+            }
+            "lastObservedStage=$stage videoRECORD=${if(record)"seen" else "not observed"}"+(failure?.let{" error=$it"}?:"")
+        }
     }
     private fun write(text:String){
         val stream=out?:return

@@ -247,7 +247,7 @@ object BridgeStore {
         if(::journal.isInitialized){
             val at=Instant.now();val k="${at.toEpochMilli()}-$id";archiveKey=k
             val optionsAtStart=options.value
-            journal.begin(k){"CarVeX projection diagnostics\n"+environment(optionsAtStart)+recentProcessExits()+
+            journal.begin(k,includeRecentStarts=true){"CarVeX projection diagnostics\n"+environment(optionsAtStart)+recentProcessExits()+
                 "Session=$id attempt=$attempt started=$at\n--- Session events (oldest first) ---"}
         }
         return id

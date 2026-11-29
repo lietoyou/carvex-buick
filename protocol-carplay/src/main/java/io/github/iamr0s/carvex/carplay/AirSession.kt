@@ -93,22 +93,27 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     @Volatile var mainAudioReturned:(()->Unit)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
-    private val audioOwnership=MainAudioOwnership(log,::announceMainAudio)
+    private val audioOwnership:MainAudioOwnership=MainAudioOwnership(log,{announceMainAudio(it,true)},{announceMainAudio(it,false)})
     fun musicPlaybackKey(play:Boolean){
         if(modes3B && audioOwnership.musicKey(play))mainAudioReturned?.invoke()
     }
-    private suspend fun announceMainAudio(phone:Boolean):Boolean {
+    private suspend fun announceMainAudio(phone:Boolean,loan:Boolean):Boolean {
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
         val notification=synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
-            val proposed=screenModes.state.copy(audioOwner=if(phone)1 else 2,audioPermanent=if(phone)1 else 2,
-                audioBorrowed=false,audioTerms=ScreenResourceModes.Conditions())
+            val proposed=screenModes.audioState(phone,loan)?:return false
             mapOf("type" to "modesChanged","params" to screenModes.params(proposed))
         }
-        val reply=control.plist("POST","/command",notification)
+        val reply=try{control.plist("POST","/command",notification)}catch(t:RtspClient.StatusException){
+            if(!loan)throw t
+            log("MainAudio loan announcement refused phone=$phone RTSP=${t.status}")
+            return false
+        }
         if("status" in reply && (reply["status"] as? Number)?.toLong()!=0L)return false
         return synchronized(commandLock){
-            if(!audioOwnership.pendingStillCurrent())false else {screenModes.audio(phone);true}
+            if(!audioOwnership.pendingStillCurrent())return false
+            screenModes.commit(screenModes.audioState(phone,loan)?:return false)
+            true
         }
     }
     private data class ModeNotice(val body:Map<String,Any?>,val mainAudio:Boolean)
@@ -1093,18 +1098,18 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         navigationSubscription?.let{runtime.sendNavigation(it,0x5204,NavigationGuidance.laneGuidance(values))}==true
     /** Prefer implemented wireless codec from the announcement; PCM is an explicit compatibility fallback. */
     suspend fun createAudio(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?=null,
-        stillWanted:()->Boolean={true}):CarPlayAudioStream = withContext(Dispatchers.IO){
+        stillWanted:()->Boolean={true},postHfpResume:Boolean=false):CarPlayAudioStream = withContext(Dispatchers.IO){
         val began=System.nanoTime()
         log("Audio setup gate category=$category phase=wait monoNs=$began")
         audioSetupLock.lock()
         try{
             log("Audio setup gate category=$category phase=entered waitMs="+(System.nanoTime()-began)/1_000_000)
             check(stillWanted()){"Host already withdrew audio demand"}
-            createAudioLocked(category,source,onMicrophone,stillWanted)
+            createAudioLocked(category,source,onMicrophone,stillWanted,postHfpResume)
         }finally{audioSetupLock.unlock()}
     }
     private suspend fun createAudioLocked(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?,
-        stillWanted:()->Boolean):CarPlayAudioStream {
+        stillWanted:()->Boolean,postHfpResume:Boolean):CarPlayAudioStream {
         check(!stopping){"Audio session stopping"}
         val wantsInput=category==3&&onMicrophone!=null
         val selected=CarPlayAudioPlan.selectPlayback(receiverAudio,category,source,
@@ -1188,7 +1193,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 try{
                     log("Audio ownership category=$category phase=entered waitMs="+(System.nanoTime()-ownershipBegan)/1_000_000)
                     check(stillWanted()){"Host already withdrew audio demand"}
-                    audioOwnership.takeOwn(mediaStart=modes3B&&category==1);mainAudioUsers.incrementAndGet();owned.set(true)
+                    audioOwnership.takeOwn(mediaStart=modes3B&&category==1,postHfpResume=postHfpResume)
+                    mainAudioUsers.incrementAndGet();owned.set(true)
                     log("Audio ownership category=$category phase=reserved users="+mainAudioUsers.get())
                 }
                 finally{audioOwnershipLock.unlock()}
@@ -1310,7 +1316,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             if(!modes3B&&category==2&&t is RtspClient.StatusException&&t.status in setOf(400,406,415)&&rejectedPromptRoutes.add(route)){
                 log("Audio prompt route refused type="+route.type+"/"+route.purpose+" status="+t.status+
                     "; local recovery tries the next advertised route")
-                return createAudioLocked(category,source,onMicrophone,stillWanted)
+                return createAudioLocked(category,source,onMicrophone,stillWanted,postHfpResume)
             }
             throw t
         }

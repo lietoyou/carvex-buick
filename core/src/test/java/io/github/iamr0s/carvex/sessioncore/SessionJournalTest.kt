@@ -52,6 +52,22 @@ class SessionJournalTest {
             assertEquals("start\nlast event\n",j.text(first))
         }
     }
+    @Test fun nextAttemptContainsRecentFailureAndInterruptedStagesEvenAcrossProcessDeath()=runBlocking {
+        val dir=temp.newFolder()
+        SessionJournal(dir).use{j->
+            j.begin(first){"header"};j.line(first,"t [abcdef01] stage DETECT")
+            j.line(first,"t [abcdef01] failure: IOException peer closed");j.finish(first,true,"end")
+            j.begin(next){"header"};j.line(next,"t [abcdef02] stage PAIR")
+        }
+        SessionJournal(dir).use{j->
+            val third="3000-abcdef03";j.begin(third,true){"header"}
+            val text=j.text(third)
+            assertTrue(text.contains("archive=failed: lastObservedStage=DETECT videoRECORD=not observed error=IOException peer closed"))
+            assertTrue(text.contains("archive=interrupted: lastObservedStage=PAIR"))
+            val later="999000-abcdef04";j.begin(later,true){"header"}
+            assertFalse(j.text(later).contains("Previous connection"))
+        }
+    }
     @Test fun slowManualExportDoesNotBlockRecordingOrIncludeLaterLines()=runBlocking {
         SessionJournal(temp.newFolder()).use{j->
             val started=CompletableDeferred<Unit>()

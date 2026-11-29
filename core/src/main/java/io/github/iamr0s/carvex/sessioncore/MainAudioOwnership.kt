@@ -15,7 +15,9 @@ package io.github.iamr0s.carvex.sessioncore
  * [log] is the session log. [announceHold] performs the modesChanged round trip and reports whether
  * it was accepted; it may throw, because an unreachable control session is not an ownership decision.
  */
-class MainAudioOwnership(private val log:(String)->Unit,private val announceHold:suspend (Boolean)->Boolean) {
+class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan:suspend (Boolean)->Boolean,
+    private val announceHold:suspend (Boolean)->Boolean) {
+    constructor(log:(String)->Unit,announceHold:suspend (Boolean)->Boolean):this(log,{false},announceHold)
     enum class State { UNKNOWN,OURS,THEIRS }
     class ReceiverHeld:IllegalStateException("Main audio is owned by the receiver; new main SETUP suppressed")
     private var state=State.UNKNOWN
@@ -23,8 +25,10 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
     private var receiverVersion=0L
     private var pendingVersion:Long?=null
     private var takeConstraint:Int?=null
+    private var borrowConstraint:Int?=null
+    private var borrowed=false
     private var userPlay=false
-    @Synchronized fun canReevaluateMedia()=state==State.OURS || (state==State.THEIRS && takeConstraint==100)
+    @Synchronized fun canReevaluateMedia()=state==State.OURS || (state==State.THEIRS && (takeConstraint==100 || borrowConstraint==100))
     @Synchronized fun pendingStillCurrent()=pendingVersion==receiverVersion
     @Synchronized fun musicKey(play:Boolean):Boolean {
         userPlay=play && state==State.THEIRS && takeConstraint==500
@@ -36,16 +40,17 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
     @Synchronized fun ownHoldAccepted():Boolean=announced
 
     /** Diagnostic only: no timeout/retry or ownership change is introduced here. */
-    private suspend fun announceObserved(phone:Boolean):Boolean {
+    private suspend fun announceObserved(phone:Boolean,loan:Boolean=false):Boolean {
         val began=System.nanoTime()
-        log("MainAudio transition phase=begin phone=$phone monoNs=$began owner="+state().name.lowercase())
+        val mode=if(loan){if(phone)"borrow-after-HFP" else "return-loan"}else "permanent"
+        log("MainAudio transition phase=begin phone=$phone mode=$mode monoNs=$began owner="+state().name.lowercase())
         try{
-            val accepted=announceHold(phone)
-            log("MainAudio transition phase=end phone=$phone accepted=$accepted elapsedMs="+
+            val accepted=if(loan)announceLoan(phone) else announceHold(phone)
+            log("MainAudio transition phase=end phone=$phone accepted=$accepted mode=$mode elapsedMs="+
                 (System.nanoTime()-began)/1_000_000)
             return accepted
         }catch(t:Throwable){
-            log("MainAudio transition phase=failed phone=$phone elapsedMs="+
+            log("MainAudio transition phase=failed phone=$phone mode=$mode elapsedMs="+
                 (System.nanoTime()-began)/1_000_000+" error="+t.javaClass.simpleName)
             throw t
         }
@@ -59,52 +64,74 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceHold
         }
     }
     /** changeModes declared who owns the main audio resource; audioOwner==1 means the phone (us). */
-    @Synchronized fun receiverDeclared(receiverOwns:Boolean,mediaTakeConstraint:Int?=null){
+    @Synchronized fun receiverDeclared(receiverOwns:Boolean,mediaTakeConstraint:Int?=null,mediaBorrowConstraint:Int?=null){
         receiverVersion++
         takeConstraint=mediaTakeConstraint
+        borrowConstraint=mediaBorrowConstraint
+        borrowed=false
         userPlay=false
         val next=if(receiverOwns)State.THEIRS else State.OURS
+        announced=!receiverOwns
         if(state!=next){
             // The receiver's declaration is authoritative: a hold of ours it just took over is gone.
-            announced=!receiverOwns
             state=next
             log("MainAudio owner="+next.name.lowercase()+" receiverDeclared="+receiverOwns)
         }
     }
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
-    suspend fun takeOwn(mediaStart:Boolean=false){
+    suspend fun takeOwn(mediaStart:Boolean=false,postHfpResume:Boolean=false){
+        var loan=false
         val version=synchronized(this){
             if(state==State.OURS && announced)return
+            if(borrowed)throw ReceiverHeld() // Returning a loan wasn't confirmed; wait for the receiver.
             if(state==State.THEIRS){
                 val allowed=mediaStart && (takeConstraint==100 || (takeConstraint==500 && userPlay))
-                if(!allowed){log("MainAudio SETUP deferred: receiver holds main audio; take=$takeConstraint");throw ReceiverHeld()}
-                log("MainAudio media take admitted constraint=$takeConstraint explicitPlay=$userPlay")
+                loan=!allowed && mediaStart && postHfpResume && borrowConstraint==100
+                if(!allowed && !loan){
+                    log("MainAudio SETUP deferred: receiver holds main audio; take=$takeConstraint borrow=$borrowConstraint postHfpResume=$postHfpResume")
+                    throw ReceiverHeld()
+                }
+                if(!loan)log("MainAudio media take admitted constraint=$takeConstraint explicitPlay=$userPlay")
             }
             userPlay=false
             receiverVersion.also{pendingVersion=it}
         }
-        val accepted=try{announceObserved(true)}finally{synchronized(this){pendingVersion=null}}
+        val accepted=try{announceObserved(true,loan)}finally{synchronized(this){pendingVersion=null}}
         synchronized(this){
             if(receiverVersion!=version){
                 if(state==State.OURS)return
                 throw ReceiverHeld()
             }
+            if(!accepted && loan)throw ReceiverHeld()
             if(!accepted)throw IllegalStateException("Main audio ownership announcement was rejected")
-            state=State.OURS;announced=true;log("MainAudio owner=ours; own hold announced and accepted")
+            borrowed=loan
+            state=State.OURS;announced=true;log("MainAudio owner=ours; accepted hold="+if(loan)"temporary" else "permanent")
         }
     }
     suspend fun lastStreamClosed(hostMediaStopped:Boolean){
         // Withdrawing host PCM retires the stream, not the negotiated main-audio resource.
-        if(hostMediaStopped)log("MainAudio host media STOP; preserving negotiated owner="+state().name.lowercase())
+        if(hostMediaStopped && !synchronized(this){borrowed})log("MainAudio host media STOP; preserving negotiated owner="+state().name.lowercase())
         else releaseOwn()
     }
     /** Drop our hold on main audio; ownership goes back to unknown for the next attempt. */
     suspend fun releaseOwn(){
-        synchronized(this){
+        val (version,loan)=synchronized(this){
             if(!announced)return
             pendingVersion=receiverVersion;announced=false;state=State.UNKNOWN;log("MainAudio owner=unknown; own hold released")
+            receiverVersion to borrowed
         }
-        try{if(!announceObserved(false))log("MainAudio release not acknowledged")}
+        try{
+            val accepted=announceObserved(false,loan)
+            synchronized(this){
+                if(receiverVersion==version){
+                    if(loan){
+                        check(accepted){"Main audio loan return not acknowledged"}
+                        borrowed=false;state=State.THEIRS
+                        log("MainAudio loan returned; permanent owner=receiver")
+                    }else if(!accepted)log("MainAudio release not acknowledged")
+                }
+            }
+        }
         finally{synchronized(this){pendingVersion=null}}
     }
     /** Categories 1 and 3 send only while we hold main audio; unknown and receiver-held both withhold. */
