@@ -6,6 +6,17 @@ import kotlin.math.ceil
 
 enum class MusicCardMode { MIXED, PLAYER }
 
+internal fun placeholderTitle(title:String?)=title=="未知歌曲" ||
+    title.equals("unknown song",true) || title.equals("unknown track",true)
+
+internal fun playerTrackTitle(car:String?,standard:String?,display:String?,credited:Boolean):String? {
+    val title=car?:standard?:display?:return null
+    if(!placeholderTitle(title))return title
+    // Display text may be a lyric; only the other song-title field can correct a sentinel.
+    if(standard!=null && !placeholderTitle(standard))return standard
+    return title.takeIf{credited}
+}
+
 internal data class PlayerClock(val status:PlaybackStatus?,val position:Long?,val stamp:Long,val speed:Float){
     fun at(now:Long):Long?=position?.let{
         val delta=if(status==PlaybackStatus.PLAYING && stamp>0 && speed.isFinite())

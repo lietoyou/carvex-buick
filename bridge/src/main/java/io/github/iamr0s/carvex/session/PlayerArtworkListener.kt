@@ -115,8 +115,9 @@ class PlayerArtworkListener : NotificationListenerService() {
             fun text(vararg keys:String)=keys.firstNotNullOfOrNull{
                 NowPlayingUpdate.textOrNull(m.getString(it)?.trim())?.takeIf(String::isNotEmpty)
             }
-            val title=text("ucar.media.metadata.UCAR_TITLE",MediaMetadata.METADATA_KEY_TITLE,MediaMetadata.METADATA_KEY_DISPLAY_TITLE)?:return null
             val artist=text("ucar.media.metadata.UCAR_ARTIST",MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            val title=playerTrackTitle(text("ucar.media.metadata.UCAR_TITLE"),text(MediaMetadata.METADATA_KEY_TITLE),
+                text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),!artist.isNullOrBlank())?:return null
             val raw=m.description.iconUri?.toString() ?: (if(owner=="com.ximalaya.ting.android") text("hicar.media.metadata.ICON_URL") else null)
             val uri=raw?.takeIf{it.length in 1..4096}?.let{
                 val u=Uri.parse(it)

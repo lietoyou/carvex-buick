@@ -15,10 +15,10 @@ class PlayerCardSourceTest {
     private val paused=PlayerClock(PlaybackStatus.PAUSED,0,1000,0f)
     private fun song(name:String="A",art:Int?=1,line:String?=null,session:Long=1)=
         PlayerReport(session,PlayerSong("music",name,"Singer",120000,"Album",name,art),paused,line)
-    private class Card(encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
+    private class Card(gapMs:Long=1200,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t->t.title?.let{events.add("text:$it")}},
-            {events.add("art:${it.single()}")},{t,b->events.add("item:${t.title}:${b?.single()}")},{},50){1000}
+            {events.add("art:${it.single()}")},{t,b->events.add("item:${t.title}:${b?.single()}")},{},50,gapMs){1000}
         fun expect(s:String)=assertEquals(s,events.poll(2,TimeUnit.SECONDS))
         override fun close()=card.close()
     }
@@ -66,6 +66,54 @@ class PlayerCardSourceTest {
         assertSame(c,activePlayer(listOf(c,b,a)))
         assertSame(a,activePlayer(listOf(a)))
         assertNull(activePlayer(listOf(a.copy(clock=paused.copy(status=PlaybackStatus.STOPPED)))))
+    }
+    @Test fun placeholderAloneIsNotASongButARealStandardTitleIsUsable(){
+        assertNull(playerTrackTitle("未知歌曲",null,"stale lyric",false))
+        assertNull(playerTrackTitle(null,null,"Unknown Track",false))
+        assertEquals("B",playerTrackTitle("未知歌曲","B","lyric",false))
+        assertEquals("未知歌曲",playerTrackTitle(null,"未知歌曲",null,true))
+        assertEquals("B",playerTrackTitle(null,null,"B",false))
+    }
+    @Test fun skipAcrossMissingMetadataAndStoppedStateNeverEmitsAnEmptyTitle(){
+        Card().use{f->
+            f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(song()));f.expect("item:A:1")
+            f.card.sessions(emptyList())
+            val b=song("B",2)
+            f.card.sessions(listOf(b.copy(clock=paused.copy(status=PlaybackStatus.STOPPED))))
+            f.card.replay();assertTrue(f.events.isEmpty())
+            f.card.sessions(listOf(b));f.expect("item:B:2")
+            f.card.sessions(emptyList());f.card.sessions(listOf(b));assertTrue(f.events.isEmpty())
+            f.card.sessions(listOf(b.copy(line="verse")));f.expect("text:verse")
+        }
+    }
+    @Test fun noCoverAfterGapSendsNewTitleThenPatchesWithoutAnotherLyric(){
+        Card().use{f->
+            f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(song()));f.expect("item:A:1")
+            f.card.sessions(emptyList())
+            f.card.sessions(listOf(song("B",null)));f.expect("item:B:null")
+            f.card.sessions(listOf(song("B",2)));f.expect("art:2")
+            assertTrue(f.events.isEmpty())
+        }
+    }
+    @Test fun sustainedStopClearsOnceAndPauseDoesNotClear(){
+        Card(gapMs=40).use{f->
+            f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(song()));f.expect("item:A:1")
+            f.card.sessions(listOf(song().copy(clock=paused.copy(status=PlaybackStatus.STOPPED))))
+            f.card.sessions(emptyList());f.expect("item::null")
+            f.card.sessions(emptyList());assertTrue(f.events.isEmpty())
+            f.card.sessions(listOf(song("B",2)));f.expect("item:B:2")
+            assertNull(f.events.poll(100,TimeUnit.MILLISECONDS))
+        }
+    }
+    @Test fun lateDecodeFromMissingSessionCannotPublishInTheGapOrOverwriteTheNextSong(){
+        val started=CountDownLatch(1);val finish=CountDownLatch(1)
+        Card{n->if(n==9){started.countDown();finish.await(3,TimeUnit.SECONDS)};byteArrayOf(n.toByte())}.use{f->
+            f.card.setMode(MusicCardMode.PLAYER)
+            f.card.sessions(listOf(song(art=9)));assertTrue(started.await(1,TimeUnit.SECONDS))
+            f.card.sessions(emptyList());finish.countDown()
+            assertNull(f.events.poll(100,TimeUnit.MILLISECONDS))
+            f.card.sessions(listOf(song("B",2)));f.expect("item:B:2");assertTrue(f.events.isEmpty())
+        }
     }
     @Test fun switchCancelsUnfinishedOldCoverAndMixedModeStillUsesHostText(){
         val started=CountDownLatch(1);val finish=CountDownLatch(1);val done=CountDownLatch(1)

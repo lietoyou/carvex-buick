@@ -23,6 +23,7 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private val text:(Track)->Unit,private val image:(ByteArray)->Unit,
     private val newItem:(Track,ByteArray?)->Unit,private val log:(String)->Unit,
     private val firstFrameBudgetMs:Long=250,
+    private val playerGapMs:Long=1200,
     private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime):AutoCloseable {
     private var closed=false
     private var track=Track()
@@ -42,6 +43,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private var mode=MusicCardMode.MIXED
     private var reports:List<PlayerReport<S>>?=null
     private var direct:PlayerReport<S>?=null
+    private var gap:Job?=null
+    private var gapEpoch=0L
     private var lyricTimer:Job?=null
     private var timeline=TimedLyrics.parse(null)
 
@@ -66,8 +69,16 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         val current=activePlayer(reports)
         val old=direct
         if(current==null){
-            if(old!=null){resetCard();newItem(Track(title="",artist="",album=""),null)}
+            if(old!=null){
+                if(reports==null)clearPlayer("access-unavailable")
+                else if(gap==null)holdPlayerGap()
+            }
             return
+        }
+        val resumed=gap!=null
+        if(resumed){
+            cancelGap()
+            log("Music card player gap recovered item=$item sameItem=${old!=null && current.sameItem(old)}")
         }
         val fresh=old==null || !current.sameItem(old)
         if(fresh || current.lyrics!=old.lyrics)timeline=TimedLyrics.parse(current.lyrics)
@@ -79,11 +90,30 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
             track=Track(title=s.title,artist=s.artist,album=s.album,durationMs=s.duration,
                 elapsedMs=current.clock.at(playerTime()),status=current.clock.status)
             begin(track,"player-session")
-        }
+        }else if(resumed && first!=null)armFirstFrame()
         choose()
         renderPlayer()
     }
+    // A skip can briefly leave no eligible MediaSession. Only a sustained absence is a clear.
+    private fun holdPlayerGap(){
+        val epoch=++gapEpoch
+        val state=reports.orEmpty().joinToString(","){it.clock.status?.name?:"?"}.ifEmpty{"no-metadata"}
+        log("Music card player gap held item=$item state=$state budgetMs=$playerGapMs")
+        timer?.cancel();timer=null;lyricTimer?.cancel();lyricTimer=null
+        if(decoded?.isCompleted!=true)selected=null
+        decoded?.cancel();decoded=null
+        gap=scope.launch{delay(playerGapMs);synchronized(this@MusicCard){
+            if(!closed && gapEpoch==epoch && activePlayer(reports)==null)clearPlayer("no-active-player")
+        }}
+    }
+    private fun cancelGap(){gapEpoch++;gap?.cancel();gap=null}
+    private fun clearPlayer(reason:String){
+        log("Music card clear item=$item reason=$reason")
+        resetCard()
+        newItem(Track(title="",artist="",album=""),null)
+    }
     private fun renderPlayer(){
+        if(gap!=null)return
         lyricTimer?.cancel();lyricTimer=null
         val report=direct?:return
         val now=playerTime()
@@ -112,7 +142,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private fun release(){
         val original=first?:return
         first=null;timer?.cancel();timer=null
-        log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"}")
+        val titleState=when{original.title.isNullOrBlank()->"empty";placeholderTitle(original.title)->"placeholder";else->"present"}
+        log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"} titleState=$titleState")
         newItem(track.copy(title=original.title?:track.title),jpeg)
         if(original.title!=null && track.title!=original.title)text(Track(title=track.title))
     }
@@ -143,10 +174,11 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         decoded?.cancel();selected=candidate
         val src=candidate?.cover?:return
         val generation=item
+        val epoch=gapEpoch
         decoded=scope.launch(Dispatchers.IO){
             val bytes=runCatching{encode(src)}.getOrNull()
             synchronized(this@MusicCard){
-                if(closed || generation!=item || selected!==candidate)return@synchronized
+                if(closed || generation!=item || epoch!=gapEpoch || selected!==candidate)return@synchronized
                 if(bytes==null){log("Artwork item=$item player=${candidate.owner} unreadable");return@synchronized}
                 if(jpeg?.contentEquals(bytes)==true)return@synchronized
                 jpeg=bytes
@@ -158,9 +190,13 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private fun begin(t:Track,reason:String){
         resetArtwork();item++;since=System.nanoTime();first=t;identityTitle=t.title
         log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"}")
+        if(players!=null)armFirstFrame()
+    }
+    private fun armFirstFrame(){
         val generation=item
-        if(players!=null)timer=scope.launch{delay(firstFrameBudgetMs);synchronized(this@MusicCard){
-            if(!closed && item==generation)release()
+        val epoch=gapEpoch
+        timer=scope.launch{delay((firstFrameBudgetMs-elapsed()).coerceAtLeast(0));synchronized(this@MusicCard){
+            if(!closed && epoch==gapEpoch && item==generation)release()
         }}
     }
     @Synchronized fun update(delta:Track,presentation:Boolean=false){
@@ -229,13 +265,13 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     }
     private fun resetArtwork(){timer?.cancel();decoded?.cancel();selected=null;jpeg=null;first=null;identityTitle=null;observedTitle=null}
     private fun resetCard(){
-        resetArtwork();item++;lyricTimer?.cancel();lyricTimer=null;direct=null;timeline=TimedLyrics.parse(null)
+        cancelGap();resetArtwork();item++;lyricTimer?.cancel();lyricTimer=null;direct=null;timeline=TimedLyrics.parse(null)
         track=Track();hostTitle=null;carriedCredit=null;carriedAlbum=null
     }
     @Synchronized fun noItem(){if(!closed && mode==MusicCardMode.MIXED){
         resetCard()
         newItem(Track(title="",artist="",album=""),null)
     }}
-    @Synchronized fun replay(){if(!closed && first==null && track!=Track())newItem(track,jpeg)}
+    @Synchronized fun replay(){if(!closed && gap==null && first==null && track!=Track())newItem(track,jpeg)}
     @Synchronized override fun close(){closed=true;resetCard();players=null;reports=null}
 }

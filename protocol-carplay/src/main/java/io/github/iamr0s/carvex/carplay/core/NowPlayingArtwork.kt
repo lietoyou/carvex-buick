@@ -16,6 +16,7 @@ internal class NowPlayingArtwork(
         var writing=false
     }
     private var current:ByteArray?=null
+    private var itemClear=false
     private var attempted:ByteArray?=null
     private var active:Transfer?=null
     private var nextId=128
@@ -34,7 +35,10 @@ internal class NowPlayingArtwork(
         if(!newItem && bytes!=null && current?.contentEquals(bytes)==true)return
         // null is an explicit item boundary, not a missing field in a metadata update.
         current=bytes?:byteArrayOf()
-        if(!newItem && bytes!=null && active?.bytes?.isEmpty()==true)return
+        // A titled item has already announced its blank. A late JPEG can supersede
+        // that transfer now; it need not wait for a peer to request an empty file.
+        if(!newItem && bytes!=null && !itemClear && active?.bytes?.isEmpty()==true)return
+        itemClear=newItem && bytes==null
         cancel()
         attempted=null
         if(newItem || bytes==null)silent=false

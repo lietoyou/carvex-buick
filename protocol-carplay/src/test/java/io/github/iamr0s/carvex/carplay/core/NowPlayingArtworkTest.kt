@@ -63,6 +63,19 @@ class NowPlayingArtworkTest {
         assertEquals(listOf(4,4),p.commands())
         assertTrue(p.file.all{java.nio.ByteBuffer.wrap(it,2,8).long==1L})
     }
+    @Test fun realCoverImmediatelySupersedesTheNewItemsBlankEvenIfPeerHasNotFinishedIt(){
+        for(started in listOf(false,true)){
+            val p=Peer();p.art.subscription(true);p.art.update(null,newItem=true)
+            if(started)p.art.reply(128,1)
+            p.art.update(byteArrayOf(7))
+            assertEquals(listOf(128,129),p.ids)
+            assertEquals(listOf(2,4),p.commands().takeLast(2))
+            p.art.reply(128,1);p.art.reply(128,5)
+            if(started)p.done[1](null)
+            p.art.reply(129,1)
+            assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),7),p.file.last())
+        }
+    }
     @Test fun emptyArtworkStaysEmptyUntilARealImageAndRejectionOrTimeoutDoesNotBlockIt(){
         for(mode in listOf("accepted","rejected","timeout")){
             val p=Peer();p.art.subscription(true);p.art.update(null)
