@@ -1,5 +1,6 @@
 package io.github.iamr0s.carvex.session
 
+import android.app.NotificationManager
 import android.content.ComponentName
 import android.content.Context
 import android.media.MediaMetadata
@@ -13,9 +14,11 @@ import android.os.Looper
 import android.service.notification.NotificationListenerService
 import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate
 import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate.PlaybackStatus
-import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** System access to active media sessions. No notification contents are consumed. */
 class PlayerArtworkListener : NotificationListenerService() {
@@ -25,20 +28,32 @@ class PlayerArtworkListener : NotificationListenerService() {
 
     companion object {
         private val connected=MutableStateFlow(false)
+        fun hasPlayerAccess(context:Context):Boolean =
+            context.getSystemService(NotificationManager::class.java)
+                ?.isNotificationListenerAccessGranted(ComponentName(context,PlayerArtworkListener::class.java))==true
+
         /** Caller runs on Main; listeners live only for the current projection attempt. */
         internal suspend fun observe(context:Context,excludedPackage:String?,update:(List<PlayerReport<PlayerCover>>?)->Unit,log:(String)->Unit) {
-            val manager=context.getSystemService(MediaSessionManager::class.java)?:return
+            val manager=context.getSystemService(MediaSessionManager::class.java)?:run{
+                update(null);log("Artwork MediaSession service unavailable");return
+            }
             val component=ComponentName(context,PlayerArtworkListener::class.java)
             val main=Handler(Looper.getMainLooper())
-            connected.collectLatest { granted->
-                if(!granted){update(null);log("Artwork MediaSession access unavailable");return@collectLatest}
+            var serial=0L
+            fun subscribe():PlayerSubscription {
                 val listeners=mutableMapOf<MediaSession.Token,Pair<MediaController,MediaController.Callback>>()
                 val songs=mutableMapOf<MediaSession.Token,PlayerReport<PlayerCover>>()
                 val ids=mutableMapOf<MediaSession.Token,Long>()
-                var serial=0L
                 var priority=emptyList<MediaSession.Token>()
+                var previous:List<PlayerReport<PlayerCover>>?=null
+                var inventory:String?=null
                 var open=true
-                fun publish()=update(priority.mapNotNull(songs::get))
+                fun publish(){
+                    val reports=priority.mapNotNull(songs::get)
+                    val counts="eligible=${priority.size} listening=${listeners.size} metadata=${reports.size}"
+                    if(counts!=inventory){inventory=counts;log("Artwork MediaSession sessions $counts")}
+                    if(reports!=previous){previous=reports;update(reports)}
+                }
                 fun metadata(c:MediaController,m:MediaMetadata?){
                     val report=runCatching{m?.let{read(it,c.packageName,ids.getValue(c.sessionToken),c.playbackState)}}.getOrNull()
                     val before=songs[c.sessionToken]?.song
@@ -48,17 +63,25 @@ class PlayerArtworkListener : NotificationListenerService() {
                         log("Artwork metadata player=${song.owner} bitmap=${song.cover?.bitmap!=null} uri=${song.cover?.uri?.scheme?:"absent"}")
                     }
                 }
+                fun snapshotPlayer(c:MediaController){
+                    try{metadata(c,c.metadata)}
+                    catch(_:SecurityException){songs.remove(c.sessionToken);log("Artwork MediaSession player=${c.packageName} metadata access denied")}
+                }
                 fun sync(controllers:List<MediaController>){
                     if(!open)return
-                    priority=controllers.map{it.sessionToken}
+                    val eligible=controllers.filterNot{it.packageName==context.packageName || it.packageName==excludedPackage}
+                    priority=eligible.map{it.sessionToken}
                     val tokens=priority.toSet()
                     for(t in listeners.keys-tokens){
-                        listeners.remove(t)?.let{(c,cb)->c.unregisterCallback(cb)}
+                        listeners.remove(t)?.let{(c,cb)->runCatching{c.unregisterCallback(cb)}}
                         songs.remove(t);ids.remove(t)
                     }
-                    for(c in controllers){
+                    for(c in eligible){
                         val token=c.sessionToken
-                        if(token in listeners || c.packageName==context.packageName || c.packageName==excludedPackage)continue
+                        if(token in listeners){
+                            if(token !in songs)snapshotPlayer(c)
+                            continue
+                        }
                         val cb=object:MediaController.Callback(){
                             override fun onMetadataChanged(m:MediaMetadata?){
                                 if(open && listeners[token]?.second===this){
@@ -73,7 +96,8 @@ class PlayerArtworkListener : NotificationListenerService() {
                             }
                             override fun onSessionDestroyed(){
                                 if(open && listeners[token]?.second===this){
-                                    listeners.remove(token);songs.remove(token);ids.remove(token);publish()
+                                    listeners.remove(token);songs.remove(token);ids.remove(token)
+                                    priority=priority-token;publish()
                                 }
                             }
                         }
@@ -81,24 +105,30 @@ class PlayerArtworkListener : NotificationListenerService() {
                             c.registerCallback(cb,main)
                             listeners[token]=c to cb
                             ids[token]=++serial
-                            metadata(c,c.metadata)
-                        } catch(_:SecurityException){songs.remove(token)}
+                            snapshotPlayer(c)
+                        } catch(_:SecurityException){log("Artwork MediaSession player=${c.packageName} callback access denied")}
                     }
                     publish()
                 }
                 val changes=MediaSessionManager.OnActiveSessionsChangedListener{sync(it.orEmpty())}
-                try {
-                    manager.addOnActiveSessionsChangedListener(changes,component,main)
-                    sync(manager.getActiveSessions(component))
-                    log("Artwork MediaSession access active sessions=${listeners.size}")
-                    awaitCancellation()
-                } catch(_:SecurityException){update(null);log("Artwork MediaSession access denied")}
-                finally{
-                    open=false
-                    runCatching{manager.removeOnActiveSessionsChangedListener(changes)}
-                    listeners.values.forEach{(c,cb)->runCatching{c.unregisterCallback(cb)}}
+                manager.addOnActiveSessionsChangedListener(changes,component,main)
+                return object:PlayerSubscription{
+                    override fun snapshot(){sync(manager.getActiveSessions(component))}
+                    override fun close(){
+                        open=false
+                        runCatching{manager.removeOnActiveSessionsChangedListener(changes)}
+                        listeners.values.forEach{(c,cb)->runCatching{c.unregisterCallback(cb)}}
+                    }
                 }
             }
+            val access=PlayerSessionAccess(::subscribe,{NotificationListenerService.requestRebind(component)},{update(null)},log)
+            try{
+                while(currentCoroutineContext().isActive){
+                    val bound=connected.value
+                    val next=access.check(hasPlayerAccess(context),bound)
+                    withTimeoutOrNull(next){connected.first{it!=bound}}
+                }
+            }finally{access.close()}
         }
         private fun clock(state:PlaybackState?):PlayerClock{
             val status=when(state?.state){

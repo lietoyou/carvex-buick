@@ -1,5 +1,7 @@
 <resources>
     <string name="player_artwork_access">Player access</string>
+    <string name="player_access_on">Notification access granted</string>
+    <string name="player_access_off">Notification access is off. Artwork and player-only song information are unavailable.</string>
     <string name="music_card_options">Music card options</string>
     <string name="music_card_mixed">CarWith + player</string>
     <string name="music_card_player">Player only</string>

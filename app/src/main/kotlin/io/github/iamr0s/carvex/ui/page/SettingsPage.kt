@@ -50,7 +50,10 @@ import io.github.iamr0s.carvex.ui.model.ThemeMode
 import io.github.iamr0s.carvex.ui.model.UiState
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.session.MusicCardMode
+import io.github.iamr0s.carvex.session.PlayerArtworkListener
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.ui.tool.LocalAppInsets
 import io.github.iamr0s.carvex.ui.tool.toPaddingValues
@@ -102,7 +105,10 @@ fun SettingsPage(
                     }
                 }
                 val settings=android.content.Intent(android.provider.Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+                var granted by remember(context){mutableStateOf(PlayerArtworkListener.hasPlayerAccess(context))}
+                LifecycleEventEffect(Lifecycle.Event.ON_RESUME){granted=PlayerArtworkListener.hasPlayerAccess(context)}
                 ListItem(headlineContent={Text(stringResource(R.string.player_artwork_access))},
+                    supportingContent={Text(stringResource(if(granted) R.string.player_access_on else R.string.player_access_off))},
                     trailingContent={Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight,null)},
                     modifier=Modifier.clickable {
                         runCatching{context.startActivity(settings)}

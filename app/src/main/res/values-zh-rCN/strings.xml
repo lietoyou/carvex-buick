@@ -1,5 +1,7 @@
 <resources>
     <string name="player_artwork_access">播放器访问授权</string>
+    <string name="player_access_on">已获通知使用权</string>
+    <string name="player_access_off">未获通知使用权：两个模式都无法读取封面，仅播放器模式也无法读取歌名。</string>
     <string name="music_card_options">音乐卡片选项</string>
     <string name="music_card_mixed">混合来源</string>
     <string name="music_card_player">仅播放器</string>
