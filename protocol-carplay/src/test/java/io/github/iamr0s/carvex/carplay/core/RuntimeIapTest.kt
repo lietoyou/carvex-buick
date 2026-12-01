@@ -227,6 +227,10 @@ class RuntimeIapTest {
             val picture=p.nextData();assertEquals(2,picture.session)
             assertArrayEquals(byteArrayOf(id.toByte(),192.toByte(),20,30),picture.payload)
             p.file(id,5);p.barrier()
+            val trace=p.logs.single{"csm=5001 queued=true" in it && "file=$id " in it}
+            val frame=trace.substringAfter("frame=").substringBefore(" ")
+            assertTrue(trace.contains("fields=0:1a title=absent"))
+            assertTrue(p.logs.any{"MusicTrace frame=$frame link=complete " in it})
             assertFalse(p.states.contains(RuntimeIapState.DEGRADED))
         }
     }

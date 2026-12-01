@@ -14,8 +14,8 @@ class MusicCardTest {
     private class Fixture(wait:Long=2000,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,
-            {events.add("text:${it.title}")},{events.add("art:${it.single()}")},
-            {t,b->events.add("item:${t.title}:${b?.single()}")},{},wait)
+            {t,_->events.add("text:${t.title}")},{events.add("art:${it.single()}")},
+            {t,b,_->events.add("item:${t.title}:${b?.single()}")},{},wait)
         fun player(title:String,art:Int?,ms:Long=1000,owner:String="music")=
             PlayerSong(owner,title,"artist",ms,"album",title,art)
         fun frame(title:String,ms:Long=1000,artist:String="artist")=

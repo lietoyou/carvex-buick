@@ -70,7 +70,17 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     private val link=IapLink(input,output,log,::fail)
     private fun fileAuthorized()=state==RuntimeIapState.CONTROL_READY&&!closed.get()&&!degraded.get()&&
         authorizedGeneration==link.generation&&authorizedEpoch==link.linkEpoch&&link.fileSession!=null
-    internal val nowPlaying=NowPlayingPublisher{send(NowPlayingUpdate.ID,it)}
+    private var musicFrame=0L
+    internal val nowPlaying=NowPlayingPublisher(log){trace,fields->
+        val frame=++musicFrame // Serialized by NowPlayingPublisher.
+        val submitted=System.nanoTime()
+        val queued=send(NowPlayingUpdate.ID,fields){error->
+            log("MusicTrace frame=$frame link=${if(error==null)"complete" else "failed:${error.javaClass.simpleName}"} afterMs=${(System.nanoTime()-submitted)/1_000_000}")
+        }
+        val summary=try{trace.wire(fields)}catch(_:IllegalArgumentException){"${trace.label()} fields=unavailable"}
+        log("MusicTrace frame=$frame csm=5001 queued=$queued $summary")
+        queued
+    }
     private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
         (fileAuthorized()&&nowPlaying.announceArtwork(id)).also{if(it)log("Artwork item reference id=$id")}
     },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log)
@@ -84,8 +94,8 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         if(bytes==null)nowPlaying.clearArtwork()
         artwork.update(bytes)
     }
-    internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?)=synchronized(artwork){
-        nowPlaying.replaceItem(track){artwork.update(bytes,newItem=true)}
+    internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
+        nowPlaying.replaceItem(track,trace){artwork.update(bytes,newItem=true)}
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
@@ -153,11 +163,13 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     }
     /** 运行期提交一条控制会话消息。固件同样是提交即返回；ACK/重传失败
      *  由后台发送队列回调到 [fail]，不会阻塞事件/业务线程。 */
-    fun send(id:Int,fields:List<Pair<Int,ByteArray>>):Boolean {
+    fun send(id:Int,fields:List<Pair<Int,ByteArray>>):Boolean=send(id,fields,null)
+    private fun send(id:Int,fields:List<Pair<Int,ByteArray>>,completion:((Throwable?)->Unit)?):Boolean {
         if(closed.get()||degraded.get()||(state!=RuntimeIapState.CONTROL_READY&&(negotiate!=null||state!=RuntimeIapState.LINK_READY)))return false
         return try{
             if(negotiate!=null)check(link.generation==authorizedGeneration&&link.linkEpoch==authorizedEpoch&&link.negotiatedControlSession!=null)
             link.sendAsync(id,fields,expectedGeneration=if(negotiate!=null)authorizedGeneration else null){t->
+                completion?.invoke(t)
                 if(t!=null)fail(t)
             }
         }catch(t:Throwable){fail(t);false}

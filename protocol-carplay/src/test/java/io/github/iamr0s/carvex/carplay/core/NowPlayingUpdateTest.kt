@@ -4,6 +4,33 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class NowPlayingUpdateTest {
+    @Test fun traceDescribesOnlySelectedWireFieldsAndLinksLateArtToTheDisplayedTitle(){
+        val notes=mutableListOf<String>()
+        val lines=mutableListOf<String>()
+        val p=NowPlayingPublisher(notes::add){trace,fields->lines.add(trace.wire(fields))}
+        p.linkReady(true)
+        val tag=MusicFrameTrace(42,"first","song")
+        val song=NowPlayingUpdate.Track(title="private title",persistentId=987,queueIndex=3,elapsedMs=4)
+        p.replaceItem(song,tag){}
+        assertTrue(notes.last().contains("skipped=no-subscription"))
+        val empty=byteArrayOf()
+        val fields=IapFields(listOf(0 to IapWire.fields(listOf(1 to empty,26 to empty)),
+            1 to IapWire.fields(listOf(1 to empty,2 to empty))))
+        assertTrue(p.command(0x5000,fields))
+        assertTrue(notes.last().contains("persistentId=false"))
+        assertTrue(lines.last().contains("action=subscription-replay"))
+        p.replaceItem(song,tag){p.announceArtwork(128)}
+        assertTrue(lines.last().contains("item=42 action=first fields=0:1,0:1a,1:1,1:2 title=song persistentId=false queue=3 elapsedMs=4 status=- file=128"))
+        p.update(NowPlayingUpdate.Track(title="private lyrics"),trace=tag.copy(action="immediate-after-first",titleRole="lyric"))
+        p.update(NowPlayingUpdate.Track(elapsedMs=5),trace=tag.copy(action="progress",titleRole="absent"))
+        assertTrue(lines.last().contains("title=absent"))
+        assertTrue(p.announceArtwork(129))
+        assertTrue(lines.last().contains("action=art-reference"))
+        assertTrue(lines.last().contains("title=lyric"))
+        assertTrue(lines.none{"private" in it || "987" in it})
+        p.update(NowPlayingUpdate.Track(persistentId=123),trace=tag)
+        assertTrue(notes.last().contains("skipped=no-selected-fields"))
+    }
     @Test fun replacementPairsNewTitleAndFileIdInOneUpdateOrFallsBackToText(){
         val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
         val p=NowPlayingPublisher{sent.add(it)}

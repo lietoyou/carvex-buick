@@ -244,9 +244,15 @@ class SessionController(
         val latestMusic=AtomicReference<NowPlayingUpdate.Track?>(null)
         val musicAir=AtomicReference<AirSession?>(null)
         val card=if(modes3B)r.own(MusicCard<PlayerCover>(CoroutineScope(attemptJob+Dispatchers.IO),
-            {it.encode(context)},{track->if(!ended.get())musicAir.get()?.nowPlaying(track)},
+            {it.encode(context)},{track,trace->if(!ended.get()){
+                val air=musicAir.get()
+                if(air!=null)air.nowPlaying(track,trace=trace) else if(track.title!=null)BridgeStore.log(id,"MusicTrace item=${trace.item} action=${trace.action} skipped=no-air-session")
+            }},
             {bytes->if(!ended.get())musicAir.get()?.nowPlayingArtwork(bytes)},
-            {track,bytes->if(!ended.get())musicAir.get()?.nowPlayingItem(track,bytes)},{BridgeStore.log(id,it)})) else null
+            {track,bytes,trace->if(!ended.get()){
+                val air=musicAir.get()
+                if(air!=null)air.nowPlayingItem(track,bytes,trace) else BridgeStore.log(id,"MusicTrace item=${trace.item} action=${trace.action} skipped=no-air-session")
+            }},{BridgeStore.log(id,it)})) else null
         if(card!=null){
             observeMusicMode?.let{r.own(it(card::setMode))}
             CoroutineScope(attemptJob+Dispatchers.Main.immediate).launch{
@@ -499,6 +505,7 @@ class SessionController(
             val down=eventId.endsWith(":down")
             // U2IW consumes Consumer/Telephony presses once; releases only update decoder state.
             if(!down)return true
+            if(prefix=="media" && (usage==0xb5 || usage==0xb6))card?.trackKey(usage)
             val systemCode=if(prefix=="media")keyAdapter.systemMediaUsage(usage)else null
             var useSystem=systemCode!=null
             val code=when{

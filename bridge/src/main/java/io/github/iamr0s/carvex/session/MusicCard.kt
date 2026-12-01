@@ -1,6 +1,7 @@
 package io.github.iamr0s.carvex.session
 
 import io.github.iamr0s.carvex.carplay.core.NowPlayingUpdate.Track
+import io.github.iamr0s.carvex.carplay.core.MusicFrameTrace
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -20,8 +21,8 @@ internal data class PlayerSong<S>(val owner:String,val title:String,val artist:S
 
 /** Each mode has exactly one text source. Only the player may supply image bytes. */
 internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val encode:(S)->ByteArray?,
-    private val text:(Track)->Unit,private val image:(ByteArray)->Unit,
-    private val newItem:(Track,ByteArray?)->Unit,private val log:(String)->Unit,
+    private val text:(Track,MusicFrameTrace)->Unit,private val image:(ByteArray)->Unit,
+    private val newItem:(Track,ByteArray?,MusicFrameTrace)->Unit,private val log:(String)->Unit,
     private val firstFrameBudgetMs:Long=250,
     private val playerGapMs:Long=1200,
     private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime):AutoCloseable {
@@ -47,6 +48,41 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private var gapEpoch=0L
     private var lyricTimer:Job?=null
     private var timeline=TimedLyrics.parse(null)
+    private var lastVehicleKeyNs:Long?=null
+    private var vehicleKey=0
+    // Opaque references let a journal compare text across callbacks without storing that text.
+    private val recentTitles=LinkedHashMap<String,Long>(32,0.75f,true)
+    private var nextTitleRef=0L
+    private fun titleRef(title:String?):Long? {
+        if(title.isNullOrEmpty())return null
+        recentTitles[title]?.let{return it}
+        if(recentTitles.size>=32)recentTitles.remove(recentTitles.keys.first())
+        return (++nextTitleRef).also{recentTitles[title]=it}
+    }
+    @Synchronized fun trackKey(usage:Int){
+        vehicleKey=usage
+        lastVehicleKeyNs=System.nanoTime()
+        log("MusicTrace input=vehicle-key usage=${usage.toString(16)} item=$item")
+    }
+    private fun titleRole(value:String?):String=when{
+        value==null->"absent"
+        value.isEmpty()->"empty"
+        mode==MusicCardMode.PLAYER->if(value==direct?.song?.title)"song" else "lyric"
+        value==hostTitle || value==observedTitle || value==selected?.title->"song"
+        else->"host-display"
+    }
+    private fun submitItem(t:Track,bytes:ByteArray?,action:String){
+        val role=titleRole(t.title)
+        val tag=MusicFrameTrace(item,action,role,titleRef(t.title))
+        log("MusicTrace item=$item decision=$action title=$role titleRef=${tag.titleRef?:"-"} coverBytes=${bytes?.size?:0}")
+        newItem(t,bytes,tag)
+    }
+    private fun submitText(t:Track,action:String){
+        val role=titleRole(t.title)
+        val tag=MusicFrameTrace(item,action,role,titleRef(t.title))
+        if(t.title!=null)log("MusicTrace item=$item decision=$action title=$role titleRef=${tag.titleRef?:"-"}")
+        text(t,tag)
+    }
 
     @Synchronized fun setMode(next:MusicCardMode){
         if(closed || next==mode)return
@@ -57,7 +93,7 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         if(next==MusicCardMode.PLAYER && activePlayer(reports)!=null)refreshPlayer()
         else {
             players=reports?.map{it.song}
-            if(hadItem)newItem(Track(title="",artist="",album=""),null)
+            if(hadItem)submitItem(Track(title="",artist="",album=""),null,"mode-clear")
         }
     }
     @Synchronized fun sessions(value:List<PlayerReport<S>>?){
@@ -86,11 +122,19 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         players=listOf(current.song)
         val s=current.song
         if(fresh){
+            val now=playerTime()
+            log("MusicTrace item=${item+1} input=player-new oldItem=$item oldElapsedMs=${old?.clock?.at(now)} oldDurationMs=${old?.song?.duration} "+
+                "newElapsedMs=${current.clock.at(now)} status=${current.clock.status} titleChanged=${old?.song?.title!=s.title} "+
+                "songRef=${titleRef(s.title)} lineRef=${titleRef(current.line)?:"-"} mediaIdKnown=${s.mediaId!=null} mediaIdChanged=${old?.song?.mediaId!=s.mediaId} playerQueueId=${current.queueId}")
             hostTitle=s.title
             track=Track(title=s.title,artist=s.artist,album=s.album,durationMs=s.duration,
                 elapsedMs=current.clock.at(playerTime()),status=current.clock.status)
             begin(track,"player-session")
-        }else if(resumed && first!=null)armFirstFrame()
+        }else {
+            if(old!=null && (s.duration!=old.song.duration || s.mediaId!=old.song.mediaId || current.queueId!=old.queueId))
+                log("MusicTrace item=$item input=player-identity decision=same-item durationChanged=${s.duration!=old.song.duration} mediaIdChanged=${s.mediaId!=old.song.mediaId} queueChanged=${current.queueId!=old.queueId}")
+            if(resumed && first!=null)armFirstFrame()
+        }
         choose()
         renderPlayer()
     }
@@ -110,7 +154,7 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private fun clearPlayer(reason:String){
         log("Music card clear item=$item reason=$reason")
         resetCard()
-        newItem(Track(title="",artist="",album=""),null)
+        submitItem(Track(title="",artist="",album=""),null,"player-clear")
     }
     private fun renderPlayer(){
         if(gap!=null)return
@@ -129,8 +173,13 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
                 album=track.album.orEmpty().takeIf{track.album!=previous.album},
                 durationMs=track.durationMs?.takeIf{it!=previous.durationMs},
                 elapsedMs=pos?.takeIf{it!=previous.elapsedMs},status=track.status?.takeIf{it!=previous.status})
-            if(delta!=Track())text(delta)
-        }
+            if(delta!=Track())submitText(delta,when{
+                delta.title!=null->"display-update"
+                delta.status!=null->"playback-update"
+                delta==Track(elapsedMs=pos)->"progress"
+                else->"metadata-update"
+            })
+        }else if(title!=previous.title)log("MusicTrace item=$item decision=hold-display title=${titleRole(title)} titleRef=${titleRef(title)} until=first")
         display.nextMs?.let{ms->
             val revision=report
             lyricTimer=scope.launch{delay(ms);synchronized(this@MusicCard){
@@ -144,8 +193,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         first=null;timer?.cancel();timer=null
         val titleState=when{original.title.isNullOrBlank()->"empty";placeholderTitle(original.title)->"placeholder";else->"present"}
         log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"} titleState=$titleState")
-        newItem(track.copy(title=original.title?:track.title),jpeg)
-        if(original.title!=null && track.title!=original.title)text(Track(title=track.title))
+        submitItem(track.copy(title=original.title?:track.title),jpeg,"first")
+        if(original.title!=null && track.title!=original.title)submitText(Track(title=track.title),"immediate-after-first")
     }
     @Synchronized fun players(reports:List<PlayerSong<S>>?){
         if(closed)return
@@ -189,7 +238,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     }
     private fun begin(t:Track,reason:String){
         resetArtwork();item++;since=System.nanoTime();first=t;identityTitle=t.title
-        log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"}")
+        val keyAge=lastVehicleKeyNs?.let{(since-it)/1_000_000}
+        log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"} mode=$mode lastVehicleKey=${lastVehicleKeyNs?.let{vehicleKey.toString(16)}?:"none"} keyAgeMs=${keyAge?:"-"}")
         if(players!=null)armFirstFrame()
     }
     private fun armFirstFrame(){
@@ -259,7 +309,7 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
             elapsedMs=outgoing.elapsedMs?:track.elapsedMs,appName=outgoing.appName?:track.appName,
             queueIndex=outgoing.queueIndex?:track.queueIndex,queueCount=outgoing.queueCount?:track.queueCount)
         if(start)begin(track,reason?:"initial")
-        if(first==null && !start && outgoing!=Track())text(outgoing)
+        if(first==null && !start && outgoing!=Track())submitText(outgoing,if(presentation)"host-presentation" else "host-update")
         choose()
         if(players==null)release()
     }
@@ -270,8 +320,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     }
     @Synchronized fun noItem(){if(!closed && mode==MusicCardMode.MIXED){
         resetCard()
-        newItem(Track(title="",artist="",album=""),null)
+        submitItem(Track(title="",artist="",album=""),null,"host-clear")
     }}
-    @Synchronized fun replay(){if(!closed && gap==null && first==null && track!=Track())newItem(track,jpeg)}
+    @Synchronized fun replay(){if(!closed && gap==null && first==null && track!=Track())submitItem(track,jpeg,"session-replay")}
     @Synchronized override fun close(){closed=true;resetCard();players=null;reports=null}
 }

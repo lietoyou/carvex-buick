@@ -152,17 +152,22 @@ object NowPlayingUpdate {
 
 /** One authenticated Link owns the subscription. Backend snapshots may precede Link readiness.
  * All mutations and sends serialize: STOP cancels uncommitted updates, not bytes already sent. */
-class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean) {
+class NowPlayingPublisher internal constructor(private val log:(String)->Unit,
+    private val emit:(MusicFrameTrace,List<Pair<Int,ByteArray>>)->Boolean) {
+    constructor(emit:(List<Pair<Int,ByteArray>>)->Boolean):this({},{_,fields->emit(fields)})
     private var ready=false
     private var selection:NowPlayingUpdate.Selection?=null
     private var snapshot=NowPlayingUpdate.Track()
     private var artworkId:Int?=null
+    private var snapshotTrace=MusicFrameTrace.untagged
+    private var replacing=false
     @Synchronized fun linkReady(ready:Boolean){this.ready=ready;selection=null;artworkId=null}
     @Synchronized fun clearArtwork(){artworkId=null}
     @Synchronized fun announceArtwork(id:Int):Boolean {
         val selected=selection?:return false
         if(!ready || NowPlayingUpdate.Attribute(0,0x1a) !in selected.attributes)return false
-        val sent=emit(NowPlayingUpdate.fields(snapshot,selected,id))
+        val trace=if(replacing)snapshotTrace else snapshotTrace.copy(action="art-reference")
+        val sent=emit(trace,NowPlayingUpdate.fields(snapshot,selected,id))
         if(sent)artworkId=id
         return sent
     }
@@ -171,19 +176,21 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
         when(id){
             // 非法订阅整条丢弃，不改已有 selection（固件返回 0，不中止会话）。
             NowPlayingUpdate.START->{
-                val selected=NowPlayingUpdate.selection(fields)?:return false
+                val selected=NowPlayingUpdate.selection(fields)?:run{log("MusicTrace subscription=invalid");return false}
+                val keys=selected.orderedAttributes.joinToString(","){"${it.group}:${it.id.toString(16)}"}
+                log("MusicTrace subscription=start fields=$keys persistentId=${NowPlayingUpdate.Attribute(0,0) in selected.attributes}")
                 selection=null;artworkId=null
                 val initial=NowPlayingUpdate.fields(NowPlayingUpdate.initialDefaults,selected)
                 // A failed enqueue must not let a real update overtake initialization.
-                if(initial.isNotEmpty()&&!emit(initial))return false
+                if(initial.isNotEmpty()&&!emit(MusicFrameTrace(null,"initial-defaults","empty"),initial))return false
                 selection=selected
                 // Our backend may already have delivered a snapshot before START.
                 // Publish it after the independent default message, never instead.
                 val current=NowPlayingUpdate.fields(snapshot,selected)
-                return current.isEmpty() || emit(current)
+                return current.isEmpty() || emit(snapshotTrace.copy(action="subscription-replay"),current)
             }
             // 5002 没有参数，handler 不读 param；多余参数按固件忽略。
-            NowPlayingUpdate.STOP->{selection=null;artworkId=null}
+            NowPlayingUpdate.STOP->{selection=null;artworkId=null;log("MusicTrace subscription=stop")}
             else->return false
         }
         return true
@@ -204,7 +211,7 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
         if(elapsed==null&&index==null&&start!=null&&selection?.startIndexOverride==null)return false
         if(elapsed!=null||index!=null){
             snapshot=snapshot.copy(elapsedMs=elapsed?:snapshot.elapsedMs,queueIndex=index?:snapshot.queueIndex)
-            return send(snapshot)
+            return send(snapshot,snapshotTrace.copy(action="receiver-set-info"))
         }
         return true
     }
@@ -212,16 +219,18 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
         ((b[2].toLong() and 255) shl 8) or (b[3].toLong() and 255)
     /** The artwork announcement already carries the subscribed text fields. Do not
      * open the new card with a separate text-only update when its image is ready. */
-    @Synchronized internal fun replaceItem(track:NowPlayingUpdate.Track,offer:()->Unit){
+    @Synchronized internal fun replaceItem(track:NowPlayingUpdate.Track,trace:MusicFrameTrace=MusicFrameTrace.untagged,offer:()->Unit){
         NowPlayingUpdate.fields(track)
-        snapshot=track;artworkId=null
-        offer()
-        if(artworkId==null)send(track)
+        snapshot=track;artworkId=null;snapshotTrace=trace
+        replacing=true
+        try{offer()}finally{replacing=false}
+        if(artworkId==null)send(track,trace)
     }
-    @Synchronized fun update(delta:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean {
+    @Synchronized fun update(delta:NowPlayingUpdate.Track,replaceMedia:Boolean=false,trace:MusicFrameTrace=MusicFrameTrace.untagged):Boolean {
         // Validate even before a subscriber exists, so bad ranges are never cached.
         NowPlayingUpdate.fields(delta)
         if(replaceMedia)artworkId=null
+        if(replaceMedia||delta.title!=null)snapshotTrace=trace
         val old=if(replaceMedia)NowPlayingUpdate.Track() else snapshot
         snapshot=NowPlayingUpdate.Track(delta.title?:old.title,delta.artist?:old.artist,delta.album?:old.album,
             delta.durationMs?:old.durationMs,delta.elapsedMs?:old.elapsedMs,delta.queueIndex?:old.queueIndex,
@@ -236,13 +245,17 @@ class NowPlayingPublisher(private val emit:(List<Pair<Int,ByteArray>>)->Boolean)
             delta.itunesRadioStationMediaPlaylistPersistentId?:old.itunesRadioStationMediaPlaylistPersistentId,
             delta.playbackSpeed?:old.playbackSpeed,delta.setTimeElapsedAvailable?:old.setTimeElapsedAvailable,
             delta.appBundleId?:old.appBundleId)
-        return send(delta)
+        return send(delta,trace)
     }
-    private fun send(track:NowPlayingUpdate.Track):Boolean {
-        val selected=selection?:return false
-        if(!ready)return false
+    private fun send(track:NowPlayingUpdate.Track,trace:MusicFrameTrace):Boolean {
+        val selected=selection
+        if(!ready || selected==null){
+            log("MusicTrace ${trace.label()} skipped=${if(!ready)"link-not-ready" else "no-subscription"}")
+            return false
+        }
         val hasItem=NowPlayingUpdate.fields(track,selected).any{it.first==0}
         val fields=NowPlayingUpdate.fields(track,selected,artworkId.takeIf{hasItem})
-        return fields.isNotEmpty()&&emit(fields)
+        if(fields.isEmpty()){log("MusicTrace ${trace.label()} skipped=no-selected-fields");return false}
+        return emit(trace,fields)
     }
 }

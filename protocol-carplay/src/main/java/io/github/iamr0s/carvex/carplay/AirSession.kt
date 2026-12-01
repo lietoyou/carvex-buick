@@ -1083,11 +1083,14 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             runCatching{AudioCodecSupport.encoders(it).isNotEmpty()}.getOrDefault(false)
         }!=null
     /** Cache real metadata until this Link subscribes. False means no selected update was sent. */
-    fun nowPlaying(track:NowPlayingUpdate.Track,replaceMedia:Boolean=false):Boolean =
-        nowPlayingPublisher.update(track,replaceMedia)
+    fun nowPlaying(track:NowPlayingUpdate.Track,replaceMedia:Boolean=false,trace:MusicFrameTrace=MusicFrameTrace.untagged):Boolean =
+        nowPlayingPublisher.update(track,replaceMedia,trace)
     private fun runtimeArtworkSubscription(wanted:Boolean)=runtime.artworkSubscription(wanted)
     fun nowPlayingArtwork(bytes:ByteArray?){if(modes3B&&!stopping)runtime.artwork(bytes)}
-    fun nowPlayingItem(track:NowPlayingUpdate.Track,bytes:ByteArray?){if(modes3B&&!stopping)runtime.musicItem(track,bytes)}
+    fun nowPlayingItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace){
+        if(modes3B&&!stopping)runtime.musicItem(track,bytes,trace)
+        else log("MusicTrace ${trace.label()} skipped=session-inactive")
+    }
     /** Firmware message 5201. The caller must have an active 5200 subscription. */
     val navigationSubscription get()=runtime.navigation
     fun navigationRouteUpdate(sub:NavigationGuidance.Start,values:List<Pair<Int,ByteArray>>):Boolean =

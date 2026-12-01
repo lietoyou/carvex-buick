@@ -12,13 +12,38 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 class PlayerCardSourceTest {
+    @Test fun unkeyedAndKeyedTransitionsKeepTheSameFirstAndImmediateLyricSequence(){
+        val tags=LinkedBlockingQueue<io.github.iamr0s.carvex.carplay.core.MusicFrameTrace>()
+        val logs=java.util.concurrent.CopyOnWriteArrayList<String>()
+        val card=MusicCard<Int>(CoroutineScope(Dispatchers.IO),{null},{_,tag->tags.add(tag)},
+            {},{_,_,tag->tags.add(tag)},logs::add,20,100){1000}
+        card.use{
+            card.setMode(MusicCardMode.PLAYER)
+            fun play(name:String):Long? {
+                card.sessions(listOf(song(name,art=null,line="private line")))
+                val first=requireNotNull(tags.poll(2,TimeUnit.SECONDS))
+                val lyric=requireNotNull(tags.poll(2,TimeUnit.SECONDS))
+                assertEquals("first",first.action);assertEquals("song",first.titleRole)
+                assertEquals("immediate-after-first",lyric.action);assertEquals("lyric",lyric.titleRole)
+                assertEquals(first.item,lyric.item)
+                assertNotEquals(first.titleRef,lyric.titleRef)
+                return first.titleRef
+            }
+            val a=play("private A");val b=play("private B")
+            assertNotNull(a);assertNotEquals(a,b)
+            assertTrue(logs.last{"reason=player-session" in it}.contains("lastVehicleKey=none"))
+            card.trackKey(0xb5);assertEquals(a,play("private A"))
+            assertTrue(logs.last{"reason=player-session" in it}.contains("lastVehicleKey=b5"))
+            assertTrue(logs.none{"private" in it})
+        }
+    }
     private val paused=PlayerClock(PlaybackStatus.PAUSED,0,1000,0f)
     private fun song(name:String="A",art:Int?=1,line:String?=null,session:Long=1)=
         PlayerReport(session,PlayerSong("music",name,"Singer",120000,"Album",name,art),paused,line)
     private class Card(gapMs:Long=1200,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
-        val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t->t.title?.let{events.add("text:$it")}},
-            {events.add("art:${it.single()}")},{t,b->events.add("item:${t.title}:${b?.single()}")},{},50,gapMs){1000}
+        val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t,_->t.title?.let{events.add("text:$it")}},
+            {events.add("art:${it.single()}")},{t,b,_->events.add("item:${t.title}:${b?.single()}")},{},50,gapMs){1000}
         fun expect(s:String)=assertEquals(s,events.poll(2,TimeUnit.SECONDS))
         override fun close()=card.close()
     }
