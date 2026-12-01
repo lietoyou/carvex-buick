@@ -95,7 +95,7 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.update(bytes)
     }
     internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
-        nowPlaying.replaceItem(track,trace){artwork.update(bytes,newItem=true)}
+        nowPlaying.replaceItem(track,trace){artwork.replaceItem(bytes)}
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =

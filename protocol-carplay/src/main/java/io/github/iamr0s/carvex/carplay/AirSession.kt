@@ -8,6 +8,7 @@ import io.github.iamr0s.carvex.pcm.*
 import kotlinx.coroutines.*
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.net.*
 import java.io.*
 import java.nio.*
@@ -96,6 +97,20 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val audioOwnership:MainAudioOwnership=MainAudioOwnership(log,{announceMainAudio(it,true)},{announceMainAudio(it,false)})
     fun musicPlaybackKey(play:Boolean){
         if(modes3B && audioOwnership.musicKey(play))mainAudioReturned?.invoke()
+    }
+    fun selectPlayingMedia(current:()->Boolean){
+        if(!modes3B)return
+        val version=audioOwnership.selectableMediaVersion()?:return
+        scope.launch {
+            audioOwnershipLock.withLock {
+                if(stopping || !current() || version!=audioOwnership.selectableMediaVersion())return@withLock
+                try {
+                    audioOwnership.takeOwn(mediaStart=true,selectionVersion=version)
+                    log("MainAudio nowplaying selection accepted; existing media sender enabled")
+                }catch(e:CancellationException){throw e}
+                catch(e:Exception){log("MainAudio nowplaying selection not accepted: ${e.javaClass.simpleName}")}
+            }
+        }
     }
     private suspend fun announceMainAudio(phone:Boolean,loan:Boolean):Boolean {
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")

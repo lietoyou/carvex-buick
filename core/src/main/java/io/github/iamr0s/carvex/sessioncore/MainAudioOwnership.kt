@@ -38,6 +38,8 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
     @Synchronized fun state():State=state
     /** True while our own hold is announced and accepted, so a second announcement is not sent. */
     @Synchronized fun ownHoldAccepted():Boolean=announced
+    @Synchronized fun selectableMediaVersion():Long? =
+        receiverVersion.takeIf { state==State.THEIRS && !borrowed && (takeConstraint==100 || takeConstraint==500) }
 
     /** Diagnostic only: no timeout/retry or ownership change is introduced here. */
     private suspend fun announceObserved(phone:Boolean,loan:Boolean=false):Boolean {
@@ -79,19 +81,20 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
         }
     }
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
-    suspend fun takeOwn(mediaStart:Boolean=false,postHfpResume:Boolean=false){
+    suspend fun takeOwn(mediaStart:Boolean=false,postHfpResume:Boolean=false,selectionVersion:Long?=null){
         var loan=false
         val version=synchronized(this){
             if(state==State.OURS && announced)return
+            if(selectionVersion!=null && selectionVersion!=selectableMediaVersion())throw ReceiverHeld()
             if(borrowed)throw ReceiverHeld() // Returning a loan wasn't confirmed; wait for the receiver.
             if(state==State.THEIRS){
-                val allowed=mediaStart && (takeConstraint==100 || (takeConstraint==500 && userPlay))
+                val allowed=mediaStart && (takeConstraint==100 || (takeConstraint==500 && (userPlay || selectionVersion!=null)))
                 loan=!allowed && mediaStart && postHfpResume && borrowConstraint==100
                 if(!allowed && !loan){
                     log("MainAudio SETUP deferred: receiver holds main audio; take=$takeConstraint borrow=$borrowConstraint postHfpResume=$postHfpResume")
                     throw ReceiverHeld()
                 }
-                if(!loan)log("MainAudio media take admitted constraint=$takeConstraint explicitPlay=$userPlay")
+                if(!loan)log("MainAudio media take admitted constraint=$takeConstraint explicitPlay=$userPlay nowPlayingSelected=${selectionVersion!=null}")
             }
             userPlay=false
             receiverVersion.also{pendingVersion=it}

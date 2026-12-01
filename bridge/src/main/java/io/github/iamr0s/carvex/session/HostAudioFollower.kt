@@ -140,6 +140,17 @@ internal class HostAudioFollower(
 
     @Synchronized fun microphoneWanted()=!closed && microphone
 
+    /** A Now Playing selection can resume the existing sender only for this host activation. */
+    @Synchronized fun playingMediaSelection():(()->Boolean)? {
+        val slot=slots.getValue(types.getValue(1))
+        val request=slot.installed?.takeIf{it.category==1}?:return null
+        val current={synchronized(this){
+            !closed && !handsFreeBusy && !wanted(3) && reported[1] && slot.installed===request &&
+                request.sawNonzero && request.mediaReady?.invoke()==true
+        }}
+        return current.takeIf{it()}
+    }
+
     @Synchronized fun <T:AutoCloseable> start(
         scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean,Boolean)->T,attach:suspend (T)->Unit,
         retire:suspend (stream:T,hostStopped:Boolean)->Unit,onError:(Int,Exception)->Unit,

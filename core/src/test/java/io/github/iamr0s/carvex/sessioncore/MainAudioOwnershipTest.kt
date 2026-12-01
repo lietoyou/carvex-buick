@@ -8,6 +8,24 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The ownership decision is what keeps a second main stream from being opened while the receiver
  *  owns main audio, so each transition is pinned here rather than only in the transport tests. */
 class MainAudioOwnershipTest {
+    @Test fun mediaSelectionIsBoundToTheReceiversCurrentPermissionAndAcknowledgment()=runBlocking {
+        var accept=false
+        var calls=0
+        val owner=MainAudioOwnership({}){calls++;accept}
+        owner.receiverDeclared(true,500)
+        val old=requireNotNull(owner.selectableMediaVersion())
+        owner.receiverDeclared(true,1000)
+        assertNull(owner.selectableMediaVersion())
+        owner.receiverDeclared(true,500)
+        try{owner.takeOwn(true,selectionVersion=old);fail("stale selection")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        assertEquals(0,calls)
+        val current=requireNotNull(owner.selectableMediaVersion())
+        try{owner.takeOwn(true,selectionVersion=current);fail("receiver refused")}catch(_:IllegalStateException){}
+        assertFalse(owner.allowsMainSend())
+        accept=true
+        owner.takeOwn(true,selectionVersion=current)
+        assertTrue(owner.allowsMainSend());assertNull(owner.selectableMediaVersion())
+    }
     @Test fun postCallLoanNeedsReceiverPermissionAndPositiveAckAndCannotOverrideANewerTake()=runBlocking {
         var calls=0
         var race=false

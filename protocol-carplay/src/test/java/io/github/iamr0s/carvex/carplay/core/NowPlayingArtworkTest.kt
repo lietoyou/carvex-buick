@@ -55,23 +55,30 @@ class NowPlayingArtworkTest {
         assertEquals(listOf(4,2,4),p.commands());p.art.reply(129,1);p.art.reply(129,5)
         p.art.reply(130,1);assertArrayEquals(byteArrayOf(130.toByte(),192.toByte(),3),p.file.last())
     }
-    @Test fun preparedCoverOnNextItemGetsNewIdWithoutAnEmptyFile(){
-        val p=Peer();p.art.subscription(true);p.art.update(byteArrayOf(7),newItem=true)
-        p.art.reply(128,5)
-        p.art.update(byteArrayOf(7),newItem=true)
-        assertEquals(listOf(128,129),p.ids)
-        assertEquals(listOf(4,4),p.commands())
-        assertTrue(p.file.all{java.nio.ByteBuffer.wrap(it,2,8).long==1L})
+    @Test fun preparedCoverOnNextItemClearsEvenWhenBothSongsUseTheSameJpeg(){
+        val p=Peer();p.art.subscription(true)
+        repeat(2){i->
+            val blank=128+i*2
+            p.art.replaceItem(byteArrayOf(7))
+            assertEquals(blank,p.ids.last())
+            assertEquals(0L,java.nio.ByteBuffer.wrap(p.file.last(),2,8).long)
+            p.art.reply(blank,1);p.art.reply(blank,5)
+            p.art.reply(blank+1,1)
+            assertArrayEquals(byteArrayOf((blank+1).toByte(),192.toByte(),7),p.file.last())
+            p.art.reply(blank+1,5)
+        }
+        assertEquals(listOf(128,129,130,131),p.ids)
     }
-    @Test fun realCoverImmediatelySupersedesTheNewItemsBlankEvenIfPeerHasNotFinishedIt(){
+    @Test fun revisedCoverSupersedesProvisionalImageWhileTheTitledClearIsInFlight(){
         for(started in listOf(false,true)){
-            val p=Peer();p.art.subscription(true);p.art.update(null,newItem=true)
+            val p=Peer();p.art.subscription(true);p.art.replaceItem(byteArrayOf(3))
             if(started)p.art.reply(128,1)
             p.art.update(byteArrayOf(7))
+            assertEquals(listOf(128),p.ids)
+            if(!started)p.art.reply(128,1)
+            p.art.reply(128,5)
+            p.done[1](null)
             assertEquals(listOf(128,129),p.ids)
-            assertEquals(listOf(2,4),p.commands().takeLast(2))
-            p.art.reply(128,1);p.art.reply(128,5)
-            if(started)p.done[1](null)
             p.art.reply(129,1)
             assertArrayEquals(byteArrayOf(129.toByte(),192.toByte(),7),p.file.last())
         }

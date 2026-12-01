@@ -532,6 +532,9 @@ class SessionController(
             val code=keyAdapter.uiEvent(eventId)?:return false
             val down=sendHostKey(code,true)
             val up=if(down)sendHostKey(code,false) else false
+            if(down && up && eventId=="ui:nowplaying:"){
+                follower?.playingMediaSelection()?.let{musicAir.get()?.selectPlayingMedia(it)}
+            }
             return down&&up
         }
         // null toggles an accepted Siri activation; explicit manual START/STOP share order.

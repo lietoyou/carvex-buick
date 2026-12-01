@@ -16,7 +16,6 @@ internal class NowPlayingArtwork(
         var writing=false
     }
     private var current:ByteArray?=null
-    private var itemClear=false
     private var attempted:ByteArray?=null
     private var active:Transfer?=null
     private var nextId=128
@@ -30,18 +29,20 @@ internal class NowPlayingArtwork(
         enabled=wanted;silent=false;attempted=null
         offer()
     }
-    @Synchronized fun update(bytes:ByteArray?,newItem:Boolean=false) {
+    @Synchronized fun replaceItem(bytes:ByteArray?) {
+        update(null)
+        if(bytes!=null)update(bytes)
+    }
+    @Synchronized fun update(bytes:ByteArray?) {
         if(bytes!=null && (bytes.isEmpty()||bytes.size>MAX_BYTES))return
-        if(!newItem && bytes!=null && current?.contentEquals(bytes)==true)return
+        if(bytes!=null && current?.contentEquals(bytes)==true)return
         // null is an explicit item boundary, not a missing field in a metadata update.
         current=bytes?:byteArrayOf()
-        // A titled item has already announced its blank. A late JPEG can supersede
-        // that transfer now; it need not wait for a peer to request an empty file.
-        if(!newItem && bytes!=null && !itemClear && active?.bytes?.isEmpty()==true)return
-        itemClear=newItem && bytes==null
+        // Let the receiver finish the clear. Keep only the newest cover for this item.
+        if(bytes!=null && active?.bytes?.isEmpty()==true)return
         cancel()
         attempted=null
-        if(newItem || bytes==null)silent=false
+        if(bytes==null)silent=false
         offer()
     }
     @Synchronized fun close() {

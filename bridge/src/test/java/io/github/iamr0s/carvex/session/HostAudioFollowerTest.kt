@@ -41,6 +41,19 @@ class HostAudioFollowerTest {
         try{rig.body()}finally{rig.follower.close()}
     }
 
+    @Test fun nowPlayingSelectionRequiresLiveMusicAndExpiresOnHostStop()=run {
+        start();state(1,1)
+        assertNull(follower.playingMediaSelection())
+        follower.pcm(byteArrayOf(1,0,0,0),1,pcm)
+        val selected=requireNotNull(follower.playingMediaSelection())
+        assertTrue(selected())
+        handsFree(true);assertFalse(selected());handsFree(false)
+        wake(1);assertFalse(selected());wake(0)
+        senderReady=false;assertFalse(selected());senderReady=true
+        state(1,0);state(1,1)
+        assertFalse(selected())
+    }
+
     @Test fun musicAndSpeechFollowHostAndWaitForEachAcknowledgment()=run {
         val mediaAck=CompletableDeferred<Unit>()
         val speechAck=CompletableDeferred<Unit>()
