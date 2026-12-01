@@ -13,9 +13,10 @@ import java.util.concurrent.TimeUnit
 class MusicCardTest {
     private class Fixture(wait:Long=2000,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
+        val items=LinkedBlockingQueue<Track>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,
             {t,_->events.add("text:${t.title}")},{events.add("art:${it.single()}")},
-            {t,b,_->events.add("item:${t.title}:${b?.single()}")},{},wait)
+            {t,b,_->items.add(t);events.add("item:${t.title}:${b?.single()}")},{},wait)
         fun player(title:String,art:Int?,ms:Long=1000,owner:String="music")=
             PlayerSong(owner,title,"artist",ms,"album",title,art)
         fun frame(title:String,ms:Long=1000,artist:String="artist")=
@@ -27,17 +28,27 @@ class MusicCardTest {
         Fixture().use{f->
             f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
             f.card.players(listOf(f.player("B",7)));f.frame("B");f.next("item:B:7")
+            val a=requireNotNull(f.items.remove().persistentId)
+            val b=requireNotNull(f.items.remove().persistentId)
+            assertNotEquals(a,b)
             f.frame("line one",artist="B-artist");f.next("text:line one")
             f.frame("line two",artist="B-artist");f.next("text:line two")
             assertTrue(f.events.isEmpty())
+            f.card.replay();f.next("item:line two:7")
+            assertEquals(b,f.items.remove().persistentId)
+            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
+            assertEquals(a,f.items.remove().persistentId)
         }
     }
     @Test fun timedOutFrameGetsBlankThenPlayerAloneSuppliesTheImage(){
         Fixture(20).use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("B",2000);f.next("item:B:null")
+            val id=requireNotNull(f.items.remove().persistentId)
             f.card.players(listOf(f.player("B",2,2000)));f.next("art:2")
             f.frame("line",2000,"B-artist");f.next("text:line")
             f.card.players(listOf(f.player("B",2,2000)));assertTrue(f.events.isEmpty())
+            f.card.replay();f.next("item:line:2")
+            assertEquals(id,f.items.remove().persistentId)
         }
     }
     @Test fun distinctTitleBeforePlayerConfirmationMovesToNewItemInsteadOfStayingOnA(){

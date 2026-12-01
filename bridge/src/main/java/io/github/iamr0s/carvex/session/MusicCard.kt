@@ -7,6 +7,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.nio.ByteBuffer
+import java.security.MessageDigest
 
 internal data class PlayerSong<S>(val owner:String,val title:String,val artist:String?,val duration:Long?,
     val album:String?,val mediaId:String?,val cover:S?){
@@ -188,11 +190,27 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
     }
     private fun elapsed()=(System.nanoTime()-since)/1_000_000
+    private fun persistentId(original:Track):Long {
+        val song=selected
+        val key=if(song!=null && !song.mediaId.isNullOrBlank())
+            listOf("player",song.owner,song.mediaId,song.title)
+        else listOf("metadata",song?.owner?:original.appName,song?.title?:original.title,
+            song?.artist?:original.artist,song?.album?:original.album,(song?.duration?:original.durationMs)?.toString())
+        val digest=MessageDigest.getInstance("SHA-256")
+        for(part in key){
+            val bytes=part.orEmpty().toByteArray(Charsets.UTF_8)
+            digest.update(ByteBuffer.allocate(4).putInt(bytes.size).array())
+            digest.update(bytes)
+        }
+        return ByteBuffer.wrap(digest.digest()).long.let{if(it==0L)1L else it}
+    }
     private fun release(){
         val original=first?:return
         first=null;timer?.cancel();timer=null
+        val id=persistentId(original)
+        track=track.copy(persistentId=id)
         val titleState=when{original.title.isNullOrBlank()->"empty";placeholderTitle(original.title)->"placeholder";else->"present"}
-        log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"} titleState=$titleState")
+        log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"} titleState=$titleState persistentId=${id.toULong().toString(16)}")
         submitItem(track.copy(title=original.title?:track.title),jpeg,"first")
         if(original.title!=null && track.title!=original.title)submitText(Track(title=track.title),"immediate-after-first")
     }
