@@ -20,12 +20,11 @@ class HostAudioFollowerTest {
             recoveryLog={recovery+=it})
         var senderReady=true
         var setup:suspend (Int)->Unit={}
-        var acquire:suspend (Int,Boolean)->Unit={_,_->}
         var bind:suspend (Int)->Unit={}
         var teardown:suspend (Int)->Unit={}
         var lastClosed:suspend (Boolean)->Unit={}
-        fun start()=follower.start(scope,open={category,_,current,resume->
-            assertTrue(current());acquire(category,resume);check(current())
+        fun start()=follower.start(scope,open={category,_,current->
+            assertTrue(current())
             events+="setup$category";setup(category);Wire(category)
         },attach={bind(it.category);events+="attach${it.category}"},retire={wire,hostStopped->
             events+="close${wire.category}";wire.close()
@@ -41,17 +40,27 @@ class HostAudioFollowerTest {
         try{rig.body()}finally{rig.follower.close()}
     }
 
-    @Test fun nowPlayingSelectionRequiresLiveMusicAndExpiresOnHostStop()=run {
-        start();state(1,1)
-        assertNull(follower.playingMediaSelection())
-        follower.pcm(byteArrayOf(1,0,0,0),1,pcm)
-        val selected=requireNotNull(follower.playingMediaSelection())
-        assertTrue(selected())
-        handsFree(true);assertFalse(selected());handsFree(false)
-        wake(1);assertFalse(selected());wake(0)
-        senderReady=false;assertFalse(selected());senderReady=true
-        state(1,0);state(1,1)
-        assertFalse(selected())
+    @Test fun receiverTakeSuppressesPcmAndQuickReturnRebuildsOnlyAfterTeardownAck()=run {
+        val ack=CompletableDeferred<Unit>();teardown={if(it==1)ack.await()}
+        start();state(1,1);state(2,1)
+        follower.receiverMainAudio(true);follower.pcm(data,1,pcm);yield()
+        assertEquals("close1",events.last())
+        follower.pcm(data,2,pcm);assertEquals("pcm2",events.last())
+        follower.receiverMainAudio(true);follower.receiverMainAudio(false);yield()
+        assertEquals(1,events.count{it=="setup1"})
+        ack.complete(Unit);yield()
+        follower.receiverMainAudio(false);yield()
+        assertEquals(listOf("ack1","setup1","attach1"),events.takeLast(3))
+        assertEquals(1,events.count{it=="close1"});assertFalse("close2" in events)
+    }
+    @Test fun receiverRapidTakeReturnBeforeWorkerRunsRetiresOldDuplexActivation()=run {
+        start();wake(1);assertTrue(follower.microphoneWanted())
+        follower.receiverMainAudio(true);assertFalse(follower.microphoneWanted())
+        follower.receiverMainAudio(false);yield()
+        assertEquals(listOf("setup3","attach3","close3","ack3","setup3","attach3"),events)
+        follower.receiverMainAudio(true);wake(0);state(1,1);state(1,0)
+        follower.pcm(data,1,pcm);follower.receiverMainAudio(false);yield()
+        assertEquals("ack3",events.last())
     }
 
     @Test fun musicAndSpeechFollowHostAndWaitForEachAcknowledgment()=run {
@@ -97,7 +106,7 @@ class HostAudioFollowerTest {
     @Test fun interruptedMusicWaitsForTeardownWithoutGivingAwayMainAudio()=run {
         val announced=mutableListOf<Boolean>()
         val owner=MainAudioOwnership({}){announced+=it;true}
-        setup={owner.takeOwn(mediaStart=true)};lastClosed=owner::lastStreamClosed
+        setup={owner.takeOwn()};lastClosed={owner.lastStreamClosed(it)}
         val ack=CompletableDeferred<Unit>();teardown={ack.await()}
         val sound=byteArrayOf(1,0,0,0)
         start();state(1,1);follower.pcm(sound,1,pcm);state(1,0)
@@ -112,16 +121,16 @@ class HostAudioFollowerTest {
     @Test fun actualReceiverHoldWinsRegardlessOfWhenMusicStops()=run {
         val announced=mutableListOf<Boolean>()
         val owner=MainAudioOwnership({}){announced+=it;true}
-        setup={owner.takeOwn(mediaStart=true)};lastClosed=owner::lastStreamClosed
+        setup={owner.takeOwn()};lastClosed={owner.lastStreamClosed(it)}
         start();state(1,1)
         owner.receiverDeclared(true);state(1,0);state(1,1)
         assertEquals(1,events.count{it=="attach1"})
-        owner.receiverDeclared(false);follower.mainAudioReturned();yield()
+        owner.receiverDeclared(false);follower.receiverMainAudio(false);yield()
         assertEquals(2,events.count{it=="attach1"})
-        state(1,0);owner.receiverDeclared(true,500);state(1,1)
+        state(1,0);owner.receiverDeclared(true);state(1,1)
         follower.pcm(byteArrayOf(1,0,0,0),1,pcm);state(1,1)
         assertEquals(2,events.count{it=="attach1"})
-        state(1,0);owner.receiverDeclared(false);follower.mainAudioReturned();yield()
+        state(1,0);owner.receiverDeclared(false);follower.receiverMainAudio(false);yield()
         assertEquals(2,events.count{it=="attach1"})
         assertEquals(listOf(true),announced)
     }
@@ -130,42 +139,24 @@ class HostAudioFollowerTest {
         start();state(1,1);handsFree(true)
         assertEquals(listOf("setup1","attach1"),events)
         state(1,0);state(1,1);state(2,1)
-        follower.pcm(byteArrayOf(1,0,0,0),1,pcm);follower.mainAudioReturned();yield()
+        follower.pcm(byteArrayOf(1,0,0,0),1,pcm);follower.receiverMainAudio(false);yield()
         assertEquals(listOf("setup1","attach1","close1","ack1","setup2","attach2"),events)
         handsFree(false);handsFree(false);state(1,1)
         assertEquals(listOf("setup1","attach1"),events.takeLast(2))
         assertEquals(2,events.count{it=="attach1"})
-        assertEquals(1,recovery.size)
+        assertEquals(2,events.count{it=="setup1"})
     }
 
-    @Test fun interruptedMusicWaitsForTeardownScoReleaseAndLoanAckBeforeSending()=run {
-        val ack=CompletableDeferred<Unit>()
+    @Test fun handsFreeReleaseWithOngoingMusicWaitsForExplicitReceiverReturn()=run {
         val oldClosed=CompletableDeferred<Unit>()
-        val owner=MainAudioOwnership({}, {borrow->
-            events+=if(borrow)"borrow" else "return"
-            if(borrow)ack.await()
-            true
-        },{true})
-        acquire={category,resume->if(category==1)owner.takeOwn(true,resume)}
-        lastClosed=owner::lastStreamClosed;teardown={if(it==1)oldClosed.await()}
-        start();state(1,1);handsFree(true);state(1,0);owner.receiverDeclared(true,500,100)
+        teardown={if(it==1)oldClosed.await()}
+        start();state(1,1);handsFree(true);state(1,0);follower.receiverMainAudio(true)
         state(1,1);handsFree(false);state(2,1);follower.pcm(data,1,pcm)
-        assertFalse("borrow" in events);assertFalse("pcm1" in events)
         oldClosed.complete(Unit);yield()
-        assertEquals("borrow",events.last());assertEquals(1,events.count{it=="setup1"})
-        ack.complete(Unit);yield();follower.pcm(data,1,pcm)
+        assertEquals(1,events.count{it=="setup1"});assertFalse("pcm1" in events)
+        follower.receiverMainAudio(false);yield();follower.pcm(data,1,pcm)
         assertEquals("pcm1",events.last());assertEquals(2,events.count{it=="attach1"})
-        state(1,0);assertTrue("return" in events);assertFalse(owner.allowsMainSend())
         assertFalse("close2" in events)
-    }
-
-    @Test fun onlyInterruptedPlaybackCanBorrowAndLateStartsExpire()=run {
-        val resumes=mutableListOf<Boolean>();acquire={_,resume->resumes+=resume}
-        start();handsFree(true);handsFree(false);state(1,1) // Paused before the call.
-        handsFree(true);state(1,0);handsFree(false);now+=100_000_000;state(1,1)
-        handsFree(true);state(1,0);handsFree(false);now+=60_000_000_000;state(1,1)
-        handsFree(true);state(1,0);state(1,1);state(1,0);handsFree(false);state(1,1)
-        assertEquals(listOf(false,true,false,false),resumes)
     }
 
     @Test fun releaseBeforeHostStartOrAfterHostCancellationCannotStartPausedMusic()=run {
@@ -178,15 +169,15 @@ class HostAudioFollowerTest {
 
     @Test fun handsFreeReleaseDoesNotImpersonateAnExplicitPlayOrEvictSpeech()=run {
         val owner=MainAudioOwnership({}){true}
-        setup={owner.takeOwn(mediaStart=it==1)}
+        setup={owner.takeOwn()}
         start();state(1,1);handsFree(true);state(1,0);state(3,1);state(1,1)
         handsFree(false)
         assertEquals(listOf("setup3","attach3"),events.takeLast(2))
-        owner.receiverDeclared(true,500);state(3,0)
+        owner.receiverDeclared(true);state(3,0)
         repeat(3){follower.pcm(byteArrayOf(1,0,0,0),1,pcm)};yield()
         assertEquals(1,events.count{it=="attach1"})
         assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
-        owner.receiverDeclared(false);follower.mainAudioReturned();yield()
+        owner.receiverDeclared(false);follower.receiverMainAudio(false);yield()
         assertEquals(2,events.count{it=="attach1"})
     }
 
@@ -215,14 +206,14 @@ class HostAudioFollowerTest {
         senderReady=true;state(1,1);senderReady=false
         teardown={throw IOException("TEARDOWN timeout")}
         follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()
-        handsFree(true);handsFree(false);follower.mainAudioReturned();yield()
+        handsFree(true);handsFree(false);follower.receiverMainAudio(false);yield()
         assertEquals("error1",events.last());assertEquals(2,events.count{it=="setup1"})
     }
 
     @Test fun attachFailureRollsBackInsteadOfPreservingMainAudio()=run {
         val announced=mutableListOf<Boolean>()
         val owner=MainAudioOwnership({}){announced+=it;true}
-        setup={owner.takeOwn(true)};bind={throw IOException("attach failed")};lastClosed=owner::lastStreamClosed
+        setup={owner.takeOwn()};bind={throw IOException("attach failed")};lastClosed={owner.lastStreamClosed(it)}
         start();state(1,1)
         assertEquals(listOf(true,false),announced)
         assertEquals(listOf("setup1","error1","close1","ack1"),events)
@@ -230,7 +221,7 @@ class HostAudioFollowerTest {
 
     @Test fun rejectedSetupIsNotRetriedByPcmOrDuplicateStart()=run {
         setup={throw IOException("SETUP 400")}
-        start();state(1,1);state(1,1);repeat(3){follower.pcm(data,1,pcm)};follower.mainAudioReturned();yield()
+        start();state(1,1);state(1,1);repeat(3){follower.pcm(data,1,pcm)};follower.receiverMainAudio(false);yield()
         assertEquals(listOf("setup1","error1"),events)
         setup={};state(1,0);state(1,1)
         assertEquals(listOf("setup1","attach1"),events.takeLast(2))
@@ -238,16 +229,16 @@ class HostAudioFollowerTest {
 
     @Test fun ownershipReturnResumesOnlyTheStillRequestedStream()=run {
         setup={throw MainAudioOwnership.ReceiverHeld()}
-        start();state(1,1);state(1,0);follower.mainAudioReturned();yield()
+        start();state(1,1);state(1,0);follower.receiverMainAudio(false);yield()
         assertEquals(listOf("setup1"),events)
-        state(1,1);setup={};follower.mainAudioReturned();yield()
-        follower.mainAudioReturned();yield();follower.pcm(data,1,pcm)
+        state(1,1);setup={};follower.receiverMainAudio(false);yield()
+        follower.receiverMainAudio(false);yield();follower.pcm(data,1,pcm)
         assertEquals(listOf("setup1","setup1","setup1","attach1","pcm1"),events)
     }
     @Test fun ownerReturnDuringSuppressedOpenIsNotLost()=run {
         val finish=CompletableDeferred<Unit>()
         setup={finish.await();throw MainAudioOwnership.ReceiverHeld()}
-        start();state(1,1);follower.mainAudioReturned();setup={};finish.complete(Unit);yield()
+        start();state(1,1);follower.receiverMainAudio(false);setup={};finish.complete(Unit);yield()
         assertEquals(listOf("setup1","setup1","attach1"),events)
     }
     @Test fun lateSetupCannotAttachToANewActivationOfTheSameCategory()=run {

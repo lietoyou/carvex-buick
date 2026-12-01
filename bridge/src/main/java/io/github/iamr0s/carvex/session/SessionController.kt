@@ -302,7 +302,6 @@ class SessionController(
                 else if(startAudio.get()?.invoke(category,data,pcmFormat)!=true)audio.receive(data,category,pcmFormat)
             }
             override fun audioState(category:Int,state:Int){if(!ended.get()){
-                if(category==1 && state==0)musicAir.get()?.musicPlaybackKey(false)
                 follower?.state(category,state)
                 audio.state(category,state)
                 if(category==1)mediaPlayback.audioLaneActive(state==1)
@@ -457,10 +456,6 @@ class SessionController(
             val action=if(down)KeyEvent.ACTION_DOWN else KeyEvent.ACTION_UP
             val event=KeyEvent(started,now,action,code,0)
             val accepted=runCatching{h.key(event)}.getOrDefault(false)
-            if(accepted && down && code !in heldKeys){
-                if(code==keyAdapter.mediaUsage(0xb0))musicAir.get()?.musicPlaybackKey(true)
-                if(code==keyAdapter.mediaUsage(0xb1))musicAir.get()?.musicPlaybackKey(false)
-            }
             BridgeStore.log(id,"CarWith key code=$code action=${if(down)"DOWN" else "UP"} source=${event.source} accepted=$accepted")
             if(accepted){if(down)heldKeys[code]=started else heldKeys.remove(code);inputs.incrementAndGet()}
             accepted
@@ -532,9 +527,6 @@ class SessionController(
             val code=keyAdapter.uiEvent(eventId)?:return false
             val down=sendHostKey(code,true)
             val up=if(down)sendHostKey(code,false) else false
-            if(down && up && eventId=="ui:nowplaying:"){
-                follower?.playingMediaSelection()?.let{musicAir.get()?.selectPlayingMedia(it)}
-            }
             return down&&up
         }
         // null toggles an accepted Siri activation; explicit manual START/STOP share order.
@@ -818,7 +810,7 @@ class SessionController(
             // AirSession, or prevents its preparation after an earlier null snapshot.
             if(disconnecting)throw CancellationException("User disconnect before AirPlay preparation")
             musicAir.set(air)
-            if(follower!=null)air.mainAudioReturned=follower::mainAudioReturned
+            if(follower!=null)air.receiverMainAudio=follower::receiverMainAudio
             air.requestViewAreas=requestedViewport!=null
             if(guidance!=null)air.navigationFeedback={
                 guidance.setEnabled(navigationCardEnabled())
@@ -860,10 +852,10 @@ class SessionController(
                         val message="跟随 CarWith · 已建通道 ${audio.categories().sorted()}"+(error?.let{" · $it"}?:"")
                         BridgeStore.update(id){it.copy(audioStatus=message)}
                     }
-                    follower.start(sessionScope,open={category,format,current,postHfpResume->
+                    follower.start(sessionScope,open={category,format,current->
                         air.createAudio(category,format,if(category==3 && onDemandMic.get()){pcm,source->
-                            follower.microphoneWanted() && audio.microphone(pcm,source)
-                        }else null,current,postHfpResume)
+                            current() && follower.microphoneWanted() && audio.microphone(pcm,source)
+                        }else null,current)
                     },attach={audio.attach(it);reportAudio()},retire={stream,hostStopped->
                         if(hostStopped)stream.closeForHostStop()
                         audio.detach(stream);reportAudio();stream.awaitTeardown()

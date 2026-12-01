@@ -15,7 +15,7 @@ internal class HostAudioFollower(
     private val firstMediaPcm:(PcmFormat,Int)->Unit={_,_->},
     private val recoveryLog:(String)->Unit={}
 ):AutoCloseable {
-    private class Request(val category:Int,val postHfpResume:Boolean){
+    private class Request(val category:Int){
         var sawNonzero=false
         var mediaReady:(()->Boolean)?=null
         var repaired=false
@@ -23,6 +23,7 @@ internal class HostAudioFollower(
     private data class Block(val data:ByteArray,val format:PcmFormat,val time:Long)
     private class Slot {
         val changes=Channel<Unit>(Channel.CONFLATED)
+        var hostCategory:Int?=null
         var wanted:Request?=null
         var installed:Request?=null
         var awaitingOwner:Request?=null
@@ -31,7 +32,6 @@ internal class HostAudioFollower(
     }
     companion object {
         val musicRoute=CarPlayAudioPlan.MusicChannel.MAIN
-        private const val HFP_RESUME_WINDOW_NS=5_000_000_000L
     }
     private val types=mapOf(1 to musicRoute.route.type,2 to CarPlayAudioPlan.alternate.type,3 to CarPlayAudioPlan.assistant.type)
     private val slots=types.values.associateWith{Slot()}
@@ -39,15 +39,19 @@ internal class HostAudioFollower(
     private val formats=arrayOf(null,PcmFormat(48000,2),PcmFormat(24000,1),PcmFormat(24000,1))
     private var microphone=false
     private var handsFreeBusy=false
-    private var interruptedMusic=false
-    private var startedDuringCall=false
-    private var scoReleasedAt:Long?=null
+    private var receiverHoldsMain=false
     private var closed=false
     private var started=false
     private var ownerReturns=0L
 
-    @Synchronized fun mainAudioReturned(){
+    @Synchronized fun receiverMainAudio(held:Boolean){
         if(closed)return
+        if(receiverHoldsMain!=held){
+            receiverHoldsMain=held
+            recoveryLog("MainAudio receiver ${if(held)"take" else "return"}; host category=${slots.getValue(types.getValue(1)).hostCategory}")
+            update(1)
+        }
+        if(held)return
         ownerReturns++
         for(slot in slots.values)if(slot.awaitingOwner!=null && slot.awaitingOwner===slot.wanted){
             slot.awaitingOwner=null
@@ -65,15 +69,6 @@ internal class HostAudioFollower(
     }
     @Synchronized fun handsFreeAudio(busy:Boolean){
         if(closed || busy==handsFreeBusy)return
-        val slot=slots.getValue(types.getValue(1))
-        if(busy){
-            interruptedMusic=reported[1] && slot.installed?.category==1
-            startedDuringCall=false
-            scoReleasedAt=null
-        }else{
-            if(interruptedMusic && slot.installed?.category!=1)scoReleasedAt=nanoTime()
-            interruptedMusic=false
-        }
         handsFreeBusy=busy
         update(1)
     }
@@ -82,14 +77,10 @@ internal class HostAudioFollower(
         val slot=slots.getValue(type)
         val previous=slot.wanted?.category
         // Overlapping callbacks don't confer priority: retain the incumbent until its host STOP.
-        val next=previous?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
+        slot.hostCategory=slot.hostCategory?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
+        val next=slot.hostCategory.takeUnless{receiverHoldsMain && type==musicRoute.route.type}
         if(previous==next)return
-        slot.wanted=next?.let{
-            val resume=it==1 && scoReleasedAt?.let{at->nanoTime()-at in 0..HFP_RESUME_WINDOW_NS}==true
-            if(it==1)scoReleasedAt=null
-            if(resume)recoveryLog("MainAudio auto-resume: HFP audio released; CarWith requests interrupted music")
-            Request(it,resume)
-        }
+        slot.wanted=next?.let(::Request)
         slot.installed=null
         slot.awaitingOwner=null
         slot.repair=null
@@ -98,13 +89,6 @@ internal class HostAudioFollower(
     }
     @Synchronized fun state(category:Int,state:Int){
         if(closed || category !in types || state !in 0..1)return
-        if(category==1){
-            if(handsFreeBusy && state==1 && !reported[1])startedDuringCall=true
-            if(state==0 && reported[1]){
-                if(startedDuringCall)interruptedMusic=false
-                scoReleasedAt=null
-            }
-        }
         reported[category]=state==1
         val slot=slots.getValue(types.getValue(category))
         if(state==0 && slot.wanted?.category==category)slot.pending=null
@@ -138,21 +122,10 @@ internal class HostAudioFollower(
         else slot.pending=Block(data.copyOf(),format,nanoTime())
     }
 
-    @Synchronized fun microphoneWanted()=!closed && microphone
-
-    /** A Now Playing selection can resume the existing sender only for this host activation. */
-    @Synchronized fun playingMediaSelection():(()->Boolean)? {
-        val slot=slots.getValue(types.getValue(1))
-        val request=slot.installed?.takeIf{it.category==1}?:return null
-        val current={synchronized(this){
-            !closed && !handsFreeBusy && !wanted(3) && reported[1] && slot.installed===request &&
-                request.sawNonzero && request.mediaReady?.invoke()==true
-        }}
-        return current.takeIf{it()}
-    }
+    @Synchronized fun microphoneWanted()=!closed && !receiverHoldsMain && microphone
 
     @Synchronized fun <T:AutoCloseable> start(
-        scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean,Boolean)->T,attach:suspend (T)->Unit,
+        scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean)->T,attach:suspend (T)->Unit,
         retire:suspend (stream:T,hostStopped:Boolean)->Unit,onError:(Int,Exception)->Unit,
         mediaReady:(T)->Boolean={true}
     ){
@@ -186,7 +159,7 @@ internal class HostAudioFollower(
                     val beforeOpen=synchronized(this@HostAudioFollower){ownerReturns}
                     try{
                         val current={synchronized(this@HostAudioFollower){!closed && slot.wanted===target}}
-                        val new=open(target.category,requireNotNull(format),current,target.postHfpResume)
+                        val new=open(target.category,requireNotNull(format),current)
                         stream=new
                         if(current()){
                             attach(new)

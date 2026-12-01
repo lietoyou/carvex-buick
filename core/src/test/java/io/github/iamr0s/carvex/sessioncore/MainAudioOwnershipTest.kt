@@ -8,79 +8,23 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The ownership decision is what keeps a second main stream from being opened while the receiver
  *  owns main audio, so each transition is pinned here rather than only in the transport tests. */
 class MainAudioOwnershipTest {
-    @Test fun mediaSelectionIsBoundToTheReceiversCurrentPermissionAndAcknowledgment()=runBlocking {
-        var accept=false
-        var calls=0
-        val owner=MainAudioOwnership({}){calls++;accept}
-        owner.receiverDeclared(true,500)
-        val old=requireNotNull(owner.selectableMediaVersion())
-        owner.receiverDeclared(true,1000)
-        assertNull(owner.selectableMediaVersion())
-        owner.receiverDeclared(true,500)
-        try{owner.takeOwn(true,selectionVersion=old);fail("stale selection")}catch(_:MainAudioOwnership.ReceiverHeld){}
-        assertEquals(0,calls)
-        val current=requireNotNull(owner.selectableMediaVersion())
-        try{owner.takeOwn(true,selectionVersion=current);fail("receiver refused")}catch(_:IllegalStateException){}
-        assertFalse(owner.allowsMainSend())
-        accept=true
-        owner.takeOwn(true,selectionVersion=current)
-        assertTrue(owner.allowsMainSend());assertNull(owner.selectableMediaVersion())
-    }
-    @Test fun postCallLoanNeedsReceiverPermissionAndPositiveAckAndCannotOverrideANewerTake()=runBlocking {
-        var calls=0
-        var race=false
-        lateinit var owner:MainAudioOwnership
-        owner=MainAudioOwnership({}, {calls++;if(race)owner.receiverDeclared(true,500,1000);race},{error("not a permanent take")})
-        suspend fun held(media:Boolean,resume:Boolean){
-            try{owner.takeOwn(media,resume);fail("must remain held")}catch(_:MainAudioOwnership.ReceiverHeld){}
-            assertFalse(owner.allowsMainSend())
-        }
-        for(constraint in listOf(null,500,1000)){
-            owner.receiverDeclared(true,500,constraint);held(true,true)
-        }
-        owner.receiverDeclared(true,500,100);held(true,false);held(false,true)
-        assertEquals(0,calls)
-        held(true,true);assertEquals(1,calls)
-        race=true;held(true,true);assertEquals(2,calls)
-    }
-    @Test fun unconfirmedLoanReturnCannotEnableAnyMainStream()=runBlocking {
-        val owner=MainAudioOwnership({}, {borrow->borrow},{error("not a permanent take")})
-        owner.receiverDeclared(true,500,100);owner.takeOwn(true,true)
-        try{owner.lastStreamClosed(true);fail("must flag refused return")}catch(_:IllegalStateException){}
-        assertFalse(owner.allowsMainSend())
-        try{owner.takeOwn(true,true);fail("requires a fresh declaration")}catch(_:MainAudioOwnership.ReceiverHeld){}
-        owner.receiverDeclared(false);owner.takeOwn(true);assertTrue(owner.allowsMainSend())
-    }
-    @Test fun onlyEligibleMediaStartsMayTakeBackMainAudio()=runBlocking {
-        val calls=mutableListOf<Boolean>()
-        val owner=MainAudioOwnership({}){calls+=it;true}
-        suspend fun held(){try{owner.takeOwn(mediaStart=true);fail("receiver still holds audio")}catch(_:MainAudioOwnership.ReceiverHeld){}}
-        owner.receiverDeclared(true,500)
-        held()
-        assertTrue(owner.musicKey(true));owner.musicKey(false);held()
-        assertTrue(owner.musicKey(true));owner.takeOwn(mediaStart=true)
-        assertTrue(owner.allowsMainSend())
-        for(constraint in listOf(null,1000)){
-            owner.receiverDeclared(true,constraint)
-            assertFalse(owner.musicKey(true));held()
-        }
-        owner.receiverDeclared(true,100)
-        try{owner.takeOwn();fail("non-media cannot take")}catch(_:MainAudioOwnership.ReceiverHeld){}
-        owner.takeOwn(mediaStart=true)
-        assertEquals(listOf(true,true),calls)
+    @Test fun oldSenderCannotTransmitOrReleaseReturnedOwnership()=runBlocking {
+        val announce=Announce()
+        val owner=ownerWith(announce)
+        owner.takeOwn()
+        val old=owner.streamEpoch()
+        owner.receiverDeclared(true)
+        owner.receiverDeclared(false)
+        assertFalse(owner.allowsMainSend(old))
+        owner.lastStreamClosed(false,old)
+        assertTrue(owner.allowsMainSend(owner.streamEpoch()))
+        assertEquals(listOf(true),announce.arguments)
     }
     @Test fun takeoverDuringAnAcceptedAnnouncementWins()=runBlocking {
         lateinit var owner:MainAudioOwnership
-        owner=MainAudioOwnership({}){owner.receiverDeclared(true,1000);true}
+        owner=MainAudioOwnership({}){owner.receiverDeclared(true);true}
         try{owner.takeOwn();fail("late acknowledgement overrode the car")}catch(_:MainAudioOwnership.ReceiverHeld){}
         assertFalse(owner.allowsMainSend())
-    }
-    @Test fun refusedMediaTakePreservesTheReceiverAndConsumesThePlayKey()=runBlocking {
-        val owner=MainAudioOwnership({}){false}
-        owner.receiverDeclared(true,500);owner.musicKey(true)
-        try{owner.takeOwn(true);fail("refusal must not accept")}catch(_:IllegalStateException){}
-        assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
-        try{owner.takeOwn(true);fail("stale play key")}catch(_:MainAudioOwnership.ReceiverHeld){}
     }
     @Test fun transitionBeginIsVisibleBeforeAnnouncementAndFailureIsPreserved()=runBlocking {
         val logs=mutableListOf<String>()

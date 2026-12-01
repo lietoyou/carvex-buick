@@ -11,41 +11,19 @@ import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class AudioResourceOutputTest {
-    @Test fun postCallLoanPublishesCurrentOwnerWithoutTakingPermanentOwnership()=runBlocking {
+    @Test fun permanentAndTemporaryTakeBothRequireReceiverReturn():Unit=runBlocking {
         val modes=ScreenResourceModes(true)
-        val implicitBorrow=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to 1,"takeConstraint" to 500)))
-        modes.commit(requireNotNull(modes.propose(implicitBorrow)))
-        assertNull(modes.audioState(true,true))
-        val take=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to 1,
-            "transferPriority" to 500,"takeConstraint" to 500,"borrowConstraint" to 100)))
-        val taken=requireNotNull(modes.propose(take));modes.commit(taken)
-        val wire=mutableListOf<Pair<Int,Int>>()
-        val owner=MainAudioOwnership({}, {phone->
-            val state=requireNotNull(modes.audioState(phone,true))
-            val audio=(modes.params(state)["resources"] as List<*>).last() as Map<*,*>
-            wire+=(audio["entity"] as Int) to (audio["permanentEntity"] as Int)
-            assertEquals(taken.audioTerms,state.audioTerms);modes.commit(state);true
-        },{error("must not announce permanent ownership")})
-        owner.receiverDeclaredModes(taken)
-        owner.takeOwn(true,true)
-        assertTrue(modes.state.audioBorrowed);assertTrue(owner.allowsMainSend())
-        assertEquals(taken,modes.propose(take))
-        owner.lastStreamClosed(true)
-        assertEquals(taken,modes.state);assertFalse(owner.allowsMainSend())
-        assertEquals(listOf(1 to 2,2 to 2),wire)
-    }
-    @Test fun permanentMediaRequestCanResumeButBorrowMustWait():Unit=runBlocking {
-        val modes=ScreenResourceModes(true)
-        val owner=MainAudioOwnership({}){true}
+        val owner=MainAudioOwnership({}){error("receiver ownership requires no local announcement")}
         fun accept(type:Int,take:Int){
             val p=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to type,"takeConstraint" to take)))
             val next=requireNotNull(modes.propose(p));modes.commit(next);owner.receiverDeclaredModes(next)
         }
         modes.audio(true);accept(3,100)
-        try{owner.takeOwn(true);fail("borrowed main audio")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        try{owner.takeOwn();fail("borrowed main audio")}catch(_:MainAudioOwnership.ReceiverHeld){}
         accept(4,100);assertTrue(owner.allowsMainSend())
         accept(1,100);assertFalse(owner.allowsMainSend())
-        owner.takeOwn(true);assertTrue(owner.allowsMainSend())
+        try{owner.takeOwn();fail("permanent receiver ownership")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        accept(2,100);owner.takeOwn();assertTrue(owner.allowsMainSend())
     }
     @Test fun receiverModeTransfersActuallyGateMainAudioPackets():Unit=runBlocking {
         val peer=InetAddress.getLoopbackAddress()
