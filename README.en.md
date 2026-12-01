@@ -2,6 +2,8 @@
 
 carvex-buick displays Xiaomi CarWith on a Buick head unit over wireless CarPlay and plays music, navigation prompts and Xiaomi voice assistant replies through the car speakers.
 
+Other GM vehicles with wide displays may work by adjusting the canvas size. The dimensions reported in `/info` can differ from the physical screen, as observed on Buick wide displays.
+
 - **Projection.** Size the output canvas and CarWith window independently, position the window, and set the output frame rate and H.264 encoding options.
 - **Audio sources and calls.** When the receiver takes main audio, the app stops sending and tears down the active music or assistant stream. After the receiver returns main audio and acknowledges teardown, the app opens the stream currently requested by CarWith. Music also waits for hands-free audio to be idle. Navigation prompts can continue on their independent channel.
 - **Music card.** Under Settings → Music card options, the default **CarWith + player** mode gets titles and lyrics from CarWith and artwork from the phone player. **Player only** uses the player's title, artwork and lyrics, including timestamped lyrics. Both modes send the new title with a cover clear on a track change. When the clear finishes, the app offers the latest available cover. Later images update independently. Enable notification access under **Player access**. Without access, mixed mode still shows CarWith text and player-only mode has no track information.
@@ -11,4 +13,4 @@ carvex-buick displays Xiaomi CarWith on a Buick head unit over wireless CarPlay 
 - **Live diagnostics.** The device page shows projection frame rates, audio and video encoding settings, and the display and audio capabilities reported by the head unit.
 - **Diagnostics tab.** View the live log or export a snapshot during projection. Every connection attempt has its own local log; export or delete it under Session logs. An interrupted recording is marked incomplete on the next launch.
 
-This unofficial fork of [CarVeX](https://github.com/iamr0s/carvex-android) continues under [GPLv3](LICENSE). The first public Xiaomi build is `v0.9.34` (2026-11-27). [Download the APK](../../releases/tag/v0.9.34) · [中文](README.md)
+This unofficial fork of [CarVeX](https://github.com/iamr0s/carvex-android) continues under [GPLv3](LICENSE). The first public Xiaomi build is `v0.9.34` (2026-11-27). [Download the latest APK](../../releases/latest) · [中文](README.md)
