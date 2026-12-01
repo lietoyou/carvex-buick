@@ -44,6 +44,7 @@ object Permissions {
      *  看不到配对与连接的状态，所以放在同一个入口一起要。 */
     fun optional()=buildList {
         if(Build.VERSION.SDK_INT>=33)add(Manifest.permission.POST_NOTIFICATIONS)
+        add(Manifest.permission.READ_PHONE_STATE)
     }.toTypedArray()
     /** 要申请的完整清单：阻塞性的在前，可选的在后。 */
     fun requested()=required()+optional()

@@ -5,6 +5,78 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 
 class ScreenResourceModesTest {
+    private fun callRequest(active:Boolean)=mapOf("appStates" to listOf(mapOf("appStateID" to 2L,"state" to active)))
+
+    @Test fun rejectedHangupCanBeSentOnceMoreAfterReceiverFeedback(){
+        val delivery=PhoneCallPublication()
+        delivery.responded(1,accepted=true,retryable=false)
+        assertTrue(delivery.needsUpdate(0))
+        delivery.responded(0,accepted=false,retryable=true)
+        assertFalse(delivery.needsUpdate(0))
+        assertTrue(delivery.receiverResponding())
+        assertTrue(delivery.needsUpdate(0))
+        delivery.responded(0,accepted=false,retryable=true)
+        assertFalse(delivery.receiverResponding())
+        assertFalse(delivery.needsUpdate(0))
+        assertTrue(delivery.needsUpdate(1))
+    }
+    @Test fun controllerCallBeginsAndEndsIndependentlyOfAudioAndNavigation(){
+        val modes=ScreenResourceModes(true)
+        modes.navigationActive=true
+        val idle=modes.params()
+        modes.controllerCall=true
+        val active=modes.params()
+        assertEquals(idle["resources"],active["resources"])
+        val apps=active["appStates"] as List<*>
+        assertEquals(mapOf("appStateID" to 2,"entity" to 1),apps[1])
+        assertEquals((idle["appStates"] as List<*>).filterIndexed{i,_-> i!=1},apps.filterIndexed{i,_-> i!=1})
+        modes.controllerCall=false
+        assertEquals(idle,modes.params())
+    }
+
+    @Test fun accessoryCallPersistsAcrossPhoneHangupUntilAccessoryClearsIt(){
+        val modes=ScreenResourceModes(true)
+        val original=modes.state
+        modes.commit(requireNotNull(modes.propose(callRequest(true))))
+        assertEquals(original.copy(accessoryCall=true),modes.state)
+        assertEquals(2,modes.phoneCallEntity)
+        modes.controllerCall=true
+        assertEquals(1,modes.phoneCallEntity)
+        modes.controllerCall=false
+        assertEquals(2,modes.phoneCallEntity)
+        modes.commit(requireNotNull(modes.propose(callRequest(false)+("resources" to emptyList<Any>()))))
+        assertEquals(0,modes.phoneCallEntity)
+        assertEquals(original,modes.state)
+    }
+
+    @Test fun combinedResourceAndPhoneRequestIsAtomicAndMusicTakeAloneIsNotACall(){
+        val modes=ScreenResourceModes(true)
+        val take=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to 1)))
+        modes.commit(requireNotNull(modes.propose(take)))
+        assertEquals(0,modes.phoneCallEntity)
+        assertNull(modes.propose(request(99)+callRequest(true)))
+        assertNull(modes.propose(take+("appStates" to listOf(mapOf("appStateID" to 2,"state" to "true")))))
+        assertFalse(modes.state.accessoryCall)
+        val release=mapOf("resources" to listOf(mapOf("resourceID" to 2,"transferType" to 2)))
+        modes.commit(requireNotNull(modes.propose(release+callRequest(true))))
+        assertEquals(1,modes.state.audioOwner)
+        assertEquals(2,modes.phoneCallEntity)
+    }
+
+    @Test fun queuedResourceReplyAfterHangupKeepsItsResourcesAndAdvertisesIdle(){
+        val modes=ScreenResourceModes(true)
+        modes.controllerCall=true
+        val old=modes.params()
+        val queued=Plist.dictionary(Plist.encode(mapOf("type" to "modesChanged","params" to old)))
+        modes.audio(true)
+        modes.controllerCall=false
+        val sent=Plist.dictionary(Plist.encode(modes.currentCallIn(queued)))["params"] as Map<*,*>
+        val previous=queued["params"] as Map<*,*>
+        assertEquals(previous["resources"],sent["resources"])
+        val apps=sent["appStates"] as List<*>
+        assertEquals(0L,(apps[1] as Map<*,*>)["entity"])
+        assertEquals((previous["appStates"] as List<*>).last(),apps.last())
+    }
     @Test fun navigationChangesOnlyTheGuidanceOwner(){
         val m=ScreenResourceModes()
         m.audio(true)

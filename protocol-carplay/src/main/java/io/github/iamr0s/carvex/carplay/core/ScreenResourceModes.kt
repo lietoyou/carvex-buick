@@ -16,9 +16,16 @@ class ScreenResourceModes(private val modes3B:Boolean=false) {
         val loans:List<String> = emptyList(),val borrowDeclared:Boolean=false)
     data class State(val owner:Int=1,val permanent:Int=1,val borrowed:Boolean=false,
         val audioOwner:Int=2,val audioPermanent:Int=2,val audioBorrowed:Boolean=false,
-        val screenTerms:Conditions=Conditions(),val audioTerms:Conditions=Conditions())
+        val screenTerms:Conditions=Conditions(),val audioTerms:Conditions=Conditions(),val accessoryCall:Boolean=false)
     var state=State();private set
     var navigationActive=false
+    var controllerCall=false
+    private fun phoneEntity(value:State)=when {
+        controllerCall -> 1
+        value.accessoryCall -> 2
+        else -> 0
+    }
+    val phoneCallEntity:Int get()=phoneEntity(state)
     fun audioState(phone:Boolean,loan:Boolean=false):State? {
         val entity=if(phone)1 else 2
         if(!loan)return state.copy(audioOwner=entity,audioPermanent=entity,audioBorrowed=false,audioTerms=Conditions())
@@ -37,7 +44,19 @@ class ScreenResourceModes(private val modes3B:Boolean=false) {
     fun propose(params:Map<*,*>):State? {
         if(!modes3B&&params.keys.any{it !in setOf("resources","appStates")})return null
         val apps=params["appStates"]
-        if(apps!=null&&(apps !is List<*>||apps.isNotEmpty()))return null
+        if(apps!=null&&apps !is List<*>)return null
+        if(apps is List<*> && apps.isNotEmpty()){
+            val call=apps.singleOrNull() as? Map<*,*> ?: return null
+            if(call["appStateID"] !in listOf(2,2L) || call.keys!=setOf("appStateID","state"))return null
+            val active=call["state"] as? Boolean ?: return null
+            val resources=params["resources"]
+            val base=if("resources" !in params||(resources is List<*> && resources.isEmpty()))state
+                else proposeResource(params)?:return null
+            return base.copy(accessoryCall=active)
+        }
+        return proposeResource(params)
+    }
+    private fun proposeResource(params:Map<*,*>):State? {
         val requests=params["resources"] as? List<*>?:return null
         if(requests.size!=1)return null
         val r=requests.single() as? Map<*,*>?:return null
@@ -111,6 +130,18 @@ class ScreenResourceModes(private val modes3B:Boolean=false) {
             mapOf("resourceID" to 1,"entity" to value.owner,"permanentEntity" to value.permanent),
             mapOf("resourceID" to 2,"entity" to value.audioOwner,"permanentEntity" to value.audioPermanent)
         ),
-        "appStates" to listOf(mapOf("appStateID" to 1,"entity" to 0,"speechMode" to -1),mapOf("appStateID" to 2,"entity" to 0),mapOf("appStateID" to 3,"entity" to if(navigationActive)1 else 0))
+        "appStates" to listOf(mapOf("appStateID" to 1,"entity" to 0,"speechMode" to -1),mapOf("appStateID" to 2,"entity" to phoneEntity(value)),mapOf("appStateID" to 3,"entity" to if(navigationActive)1 else 0))
     )
+
+    /** A queued resource acknowledgment can predate hangup. Retain its resource snapshot. */
+    fun currentCallIn(notification:Map<String,Any?>):Map<String,Any?> {
+        val params=notification.getValue("params") as Map<*,*>
+        val apps=params["appStates"] as List<*>
+        val updated=apps.map { item ->
+            if(item is Map<*,*> && (item["appStateID"] as? Number)?.toInt()==2)
+                item + ("entity" to phoneCallEntity)
+            else item
+        }
+        return notification+("params" to (params+("appStates" to updated)))
+    }
 }

@@ -32,6 +32,8 @@
     <uses-permission android:name="android.permission.CHANGE_WIFI_STATE" />
     <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
 
     <!-- 预测式返回（跟手的返回手势）需要显式接入平台的 OnBackInvoked 分发器。
          targetSdk>=33 时默认开启，但这里写明是**有意的**：

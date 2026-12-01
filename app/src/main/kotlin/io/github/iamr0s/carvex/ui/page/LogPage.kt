@@ -85,6 +85,7 @@ fun LogPage(
     val scope = rememberCoroutineScope()
     val exportedMessage = stringResource(R.string.log_exported)
     val exportFailedMessage = stringResource(R.string.log_export_failed)
+    val deleteFailedMessage = stringResource(R.string.diag_delete_failed)
     val copiedMessage = stringResource(R.string.log_copied)
     val x = AppColors.extra
     val safe = LocalAppInsets.current.content.toPaddingValues()
@@ -131,7 +132,7 @@ fun LogPage(
                 deleteKey = null
                 scope.launch {
                     try { journal.delete(key) } catch (e: CancellationException) { throw e }
-                    catch (_: Exception) { vm.say(context.getString(R.string.diag_delete_failed)) }
+                    catch (_: Exception) { vm.say(deleteFailedMessage) }
                 }
             }) { Text(stringResource(R.string.diag_delete)) } },
             dismissButton = { TextButton(onClick = { deleteKey = null }) { Text(stringResource(R.string.action_cancel)) } })

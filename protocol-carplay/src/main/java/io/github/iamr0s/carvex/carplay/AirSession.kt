@@ -87,6 +87,18 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val controlSiri=SiriRequests{voice(it.toString())}
     private val eventSiri=SiriRequests(allowMissingCSeq=true){voice(it.toString())}
     private val screenModes=ScreenResourceModes(modes3B)
+    private val modesWireLock=Any()
+    private val phoneSignals=Channel<Unit>(Channel.CONFLATED)
+    private val phonePublication=PhoneCallPublication()
+    private val phoneMonitor=PhoneCallMonitor(context){active,source->
+        synchronized(commandLock){
+            if(!stopping){
+                screenModes.controllerCall=active
+                log("PhoneCall observation source=$source active=$active entity=${screenModes.phoneCallEntity}")
+                phoneSignals.trySend(Unit)
+            }
+        }
+    }
     @Volatile var navigationFeedback:(()->Boolean)?=null
     private val navigationSignals=Channel<Unit>(Channel.CONFLATED)
     fun navigationChanged(){if(!stopping&&navigationFeedback!=null)navigationSignals.trySend(Unit)}
@@ -94,16 +106,16 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
     private val audioOwnership=MainAudioOwnership(log,::announceMainAudio)
-    private suspend fun announceMainAudio(phone:Boolean):Boolean {
+    private suspend fun announceMainAudio(phone:Boolean):Boolean = synchronized(modesWireLock){
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
         val notification=synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
             val proposed=screenModes.audioState(phone)?:return false
             mapOf("type" to "modesChanged","params" to screenModes.params(proposed))
         }
-        val reply=control.plist("POST","/command",notification)
+        val reply=sendModes(control,notification)
         if("status" in reply && (reply["status"] as? Number)?.toLong()!=0L)return false
-        return synchronized(commandLock){
+        synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
             screenModes.commit(screenModes.audioState(phone)?:return false)
             true
@@ -259,7 +271,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         scope.launch{
             try{for(notification in modeOutput){
                 val control=client?:error("Modes before control session")
-                val reply=control.plist("POST","/command",notification.body)
+                val reply=sendModes(control,notification.body)
                 notification.returnedEpoch?.let{epoch->synchronized(commandLock){
                     if("status" in reply && (reply["status"] as? Number)?.toLong()!=0L)
                         log("MainAudio return notification declined; waiting for receiver")
@@ -826,7 +838,24 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         }else{
             log("low-power keepalive absent (SETUP response has no keepAlivePort)")
         }
-        c.plist("POST","/command",modes())
+        resources.own(phoneMonitor).start()
+        sendModes(c,synchronized(commandLock){modes()})
+        scope.launch {
+            try {
+                for(signal in phoneSignals) {
+                    synchronized(modesWireLock){
+                        val change=synchronized(commandLock){
+                            if(!stopping && phonePublication.needsUpdate(screenModes.phoneCallEntity))modes() else null
+                        }
+                        if(change!=null)try {
+                            sendModes(c,change)
+                        } catch (_:RtspClient.StatusException) {
+                            // The call observation is retained in subsequent snapshots.
+                        }
+                    }
+                }
+            } catch(t:Exception){if(isActive)channelFailure("phone-call-modes",t)}
+        }
         // HID 武装（第 10 章 §2.6）：固件把 `hidSetInputMode` 发到**传输控制流**，字段是
         // `{uuid, hidInputMode}`；没有武装过的触摸设备，报告可能根本不来。这里逐设备发一次。
         val armTargets=hidArmUuids.distinct()
@@ -863,19 +892,35 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     }
                 }
                 if(change!=null){
-                    val reply=c.request("POST","/command",Plist.encode(change))
-                    if(reply.status !in 200..299)log("Navigation modesChanged rejected: ${reply.status}")
+                    try {sendModes(c,change)} catch(e:RtspClient.StatusException){log("Navigation modesChanged rejected: ${e.status}")}
                 }
             }
         }catch(t:Exception){if(isActive)channelFailure("navigation",t)}}
         scope.launch{try{
             CarPlayControlRequests.keepAlive(c){body->
                 musicFeedback.get()?.observe(body)?.let(log)
+                phoneMonitor.refresh()
+                synchronized(modesWireLock){
+                    if(phonePublication.receiverResponding())phoneSignals.trySend(Unit)
+                }
                 navigationChanged() // Recheck the live preference and unaccepted updates.
             }
         }catch(t:Exception){if(isActive)channelFailure("feedback",t)}}
     }
     private fun modes()=mapOf("type" to "modesChanged","params" to screenModes.params())
+    private fun sendModes(control:RtspClient,notification:Map<String,Any?>):Map<String,Any?> = synchronized(modesWireLock){
+        val (entity,body)=synchronized(commandLock){screenModes.phoneCallEntity to screenModes.currentCallIn(notification)}
+        val changed=phonePublication.needsUpdate(entity)
+        val reply=control.request("POST","/command",Plist.encode(body))
+        val result=if(reply.body.isEmpty()||reply.status !in 200..299)emptyMap() else Plist.dictionary(reply.body)
+        val rejected="status" in result && result["status"]!=0L
+        phonePublication.responded(entity,reply.status in 200..299 && !rejected,
+            reply.status in setOf(500,502,503,504) || rejected)
+        if(changed || reply.status !in 200..299 || rejected)
+            log("PhoneCall modesChanged entity=$entity rtsp=${reply.status} status=${result["status"]?:"absent"}")
+        if(reply.status !in 200..299)throw RtspClient.StatusException(reply.status,"POST","/command")
+        result
+    }
     /** Compact view of an unsupported command: binary payloads are described, never printed. */
     private fun summarize(values:Map<*,*>):String=values.entries.sortedBy{it.key.toString()}
         .joinToString(",",prefix="{",postfix="}"){
@@ -938,9 +983,11 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     log("changeModes declined: unsupported resource request; ownership unchanged, no modesChanged")
                     return 200 to Plist.encode(mapOf("status" to 1))
                 }
-                val resource=screenModes.requestedResource(params)?:return 400 to byteArrayOf()
+                val resource=screenModes.requestedResource(params)
                 if(resource==1&&screenOwnership?.invoke(proposed.owner==1)!=true)return 200 to Plist.encode(mapOf("status" to 1))
                 screenModes.commit(proposed)
+                if((params["appStates"] as? List<*>)?.isNotEmpty()==true)
+                    log("PhoneCall receiver active=${proposed.accessoryCall} entity=${screenModes.phoneCallEntity}")
                 val changedAudio=resource==2
                 if(changedAudio){
                     audioOwnership.receiverDeclaredModes(proposed)
