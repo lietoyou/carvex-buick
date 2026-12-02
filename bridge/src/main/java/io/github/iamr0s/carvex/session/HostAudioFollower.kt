@@ -32,6 +32,11 @@ internal class HostAudioFollower(
     }
     companion object {
         val musicRoute=CarPlayAudioPlan.MusicChannel.MAIN
+        /** A refused post-call loan is retried on fresh host media, but never faster than this.
+         * Without it every 40 ms PCM block would re-announce changeModes. */
+        private const val RESUME_SPACING_NS=1_500_000_000L
+        /** A receiver that keeps re-declaring ownership is not argued with forever. */
+        private const val RESUME_ATTEMPTS=6
     }
     private val types=mapOf(1 to musicRoute.route.type,2 to CarPlayAudioPlan.alternate.type,3 to CarPlayAudioPlan.assistant.type)
     private val slots=types.values.associateWith{Slot()}
@@ -39,22 +44,38 @@ internal class HostAudioFollower(
     private val formats=arrayOf(null,PcmFormat(48000,2),PcmFormat(24000,1),PcmFormat(24000,1))
     private var microphone=false
     private var handsFreeBusy=false
-    private var receiverHoldsMain=false
-    private var interruptedMusic=false
-    private var observedCall=false
+    /** Device-wide call presence, independent of whether its audio is routed to this car. */
     private var phoneActive=false
+    private var receiverHoldsMain=false
+    /** A call sequence is running (SCO and/or a device call). */
+    private var callRunning=false
+    /** Music was live when the call sequence started, so the call is what took it away. */
+    private var callCutMusic=false
+    /** A device call was confirmed inside this sequence; bare SCO (voice prompt) is not a call. */
+    private var callHadPhone=false
+    /** Music still owes a resume after the call. Survives host STOP/pause, a refused loan and
+     *  any number of changeModes re-declarations; cleared only when main music is attached again. */
+    private var callPending=false
+    private var resumeAt=0L
+    private var resumeAttempts=0
     private var closed=false
     private var started=false
     private var ownerReturns=0L
 
+    private val main get()=slots.getValue(types.getValue(1))
+    private fun mainMusicLive()=main.installed?.category==1||reported[1]
+
     @Synchronized fun receiverMainAudio(held:Boolean){
         if(closed)return
-        if(held && !handsFreeBusy && !phoneActive)interruptedMusic=false
         if(receiverHoldsMain!=held){
             receiverHoldsMain=held
-            recoveryLog("MainAudio receiver ${if(held)"take" else "return"}; host category=${slots.getValue(types.getValue(1)).hostCategory}")
+            recoveryLog("MainAudio receiver ${if(held)"take" else "return"}; host category=${main.hostCategory}")
         }
-        update(1,allowLoan=false)
+        // Only a take that ends an established post-call stream settles the debt. The receiver also
+        // re-declares ownership while the call is winding down; that must not cancel the resume.
+        if(held&&!callRunning&&main.installed?.category==1)callPending=false
+        if(!held){resumeAt=0L;resumeAttempts=0}
+        update(1,allowLoan=if(held)false else null)
         if(held)return
         ownerReturns++
         for(slot in slots.values)if(slot.awaitingOwner!=null && slot.awaitingOwner===slot.wanted){
@@ -64,7 +85,7 @@ internal class HostAudioFollower(
     }
 
     private fun wanted(category:Int):Boolean {
-        if(category==1 && handsFreeBusy){
+        if(category==1 && (handsFreeBusy || phoneActive)){
             val slot=slots.getValue(types.getValue(1))
             // SCO blocks new music, not an already attached stream. Its STOP still belongs to the host.
             return reported[1] && slot.installed?.category==1 && slot.installed===slot.wanted
@@ -73,29 +94,77 @@ internal class HostAudioFollower(
     }
     @Synchronized fun handsFreeAudio(busy:Boolean){
         if(closed || busy==handsFreeBusy)return
-        if(busy){
-            interruptedMusic=slots.getValue(types.getValue(1)).installed?.category==1
-            observedCall=phoneActive
-        }
         handsFreeBusy=busy
-        if(!busy && !observedCall)interruptedMusic=false
-        update(1)
+        callEdge()
     }
     @Synchronized fun phoneCall(active:Boolean){
+        if(closed || active==phoneActive)return
         phoneActive=active
-        if(active && handsFreeBusy)observedCall=true
-        if(active && slots.getValue(types.getValue(1)).wanted?.postCallLoan==true)update(1,allowLoan=false)
+        if(active)callHadPhone=true
+        callEdge()
     }
-    private fun update(category:Int,allowLoan:Boolean?=null){
+    /** Both call signals are edges of one sequence: the resume is decided once it has fully ended. */
+    private fun callEdge(){
+        if(handsFreeBusy || phoneActive){
+            if(!callRunning){
+                callRunning=true
+                callCutMusic=mainMusicLive()
+                resumeAt=0L;resumeAttempts=0
+                log("MainAudio call begin phone=$phoneActive sco=$handsFreeBusy musicLive=$callCutMusic")
+            }
+            if(phoneActive)callHadPhone=true
+            update(1)
+            return
+        }
+        val confirmed=callHadPhone
+        val cut=callCutMusic||confirmed&&mainMusicLive()
+        val began=callRunning
+        callRunning=false;callHadPhone=false;callCutMusic=false
+        if(confirmed&&cut)callPending=true
+        if(began)log("MainAudio call end confirmed=$confirmed cut=$cut pending=$callPending receiverHolds=$receiverHoldsMain")
+        // A receiver hold needs the loan path; everything else is ordinary demand and must still
+        // be re-evaluated here, or a call without a receiver takeover would leave music silent.
+        if(!(callPending&&reported[1]&&resumeAfterCall(force=true)))update(1)
+    }
+    /** Release the receiver hold with a post-call loan and re-arm the slot even when a previous
+     *  loan was refused (the receiver keeps main audio without ever announcing a plain return).
+     *  Reports whether it armed the slot. */
+    private fun resumeAfterCall(force:Boolean):Boolean{
+        if(closed || !callPending || callRunning)return false
+        val slot=main
+        if(slot.installed?.category==1 || !reported[1])return false
+        // Nothing is held: ordinary demand rebuilds the stream, and a rejected SETUP must not be
+        // retried from PCM. Only a receiver hold (the post-call case) needs this loan path.
+        if(!receiverHoldsMain)return false
+        if(resumeAttempts>=RESUME_ATTEMPTS){
+            if(resumeAttempts==RESUME_ATTEMPTS){
+                resumeAttempts++
+                log("MainAudio post-call resume paused after $RESUME_ATTEMPTS attempts; waiting for a receiver return")
+            }
+            return false
+        }
+        val now=nanoTime()
+        if(!force && resumeAt!=0L && now-resumeAt<RESUME_SPACING_NS)return false
+        resumeAt=now;resumeAttempts++
+        log("MainAudio post-call resume attempt=$resumeAttempts receiverHolds=$receiverHoldsMain "+
+            "hostCategory=${slot.hostCategory}")
+        update(1,allowLoan=true,rearm=true)
+        return true
+    }
+    private fun log(message:String){recoveryLog(message)}
+    private fun update(category:Int,allowLoan:Boolean?=null,rearm:Boolean=false){
         val type=types.getValue(category)
         val slot=slots.getValue(type)
         val previous=slot.wanted?.category
         // Overlapping callbacks don't confer priority: retain the incumbent until its host STOP.
         slot.hostCategory=slot.hostCategory?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
         val loan=receiverHoldsMain && slot.hostCategory==1 && !handsFreeBusy && !phoneActive &&
-            (allowLoan?: (slot.wanted?.postCallLoan==true))
+            (allowLoan?: (slot.wanted?.postCallLoan==true || callPending))
         val next=slot.hostCategory.takeUnless{receiverHoldsMain && type==musicRoute.route.type && !loan}
-        if(previous==next)return
+        // A parked request keeps its object identity, so the worker treats it as already attempted.
+        // Re-arming allocates a fresh Request: that is what lets a refused loan be retried.
+        val reopened=rearm&&next!=null&&slot.installed==null
+        if(previous==next&&!reopened)return
         slot.wanted=next?.let{Request(it,loan)}
         slot.installed=null
         slot.awaitingOwner=null
@@ -106,10 +175,12 @@ internal class HostAudioFollower(
     @Synchronized fun state(category:Int,state:Int){
         if(closed || category !in types || state !in 0..1)return
         reported[category]=state==1
-        if(category==1 && state==0 && !handsFreeBusy && !phoneActive)interruptedMusic=false
         val slot=slots.getValue(types.getValue(category))
         if(state==0 && slot.wanted?.category==category)slot.pending=null
         update(category)
+        // A host STOP during the call used to drop the resume for good. callPending now outlives it,
+        // so both the START that follows the call and a later pause/resume can still re-arm music.
+        if(category==1 && state==1)resumeAfterCall(force=false)
     }
     @Synchronized fun wake(state:Int){
         if(closed || state !in 0..1)return
@@ -122,13 +193,9 @@ internal class HostAudioFollower(
         // PCM carries samples, not lifecycle: neither an early nor a late block opens a stream.
         if(!reported[category])return
         val slot=slots.getValue(types.getValue(category))
-        if(category==1 && nonzero && interruptedMusic && observedCall && !handsFreeBusy && !phoneActive){
-            interruptedMusic=false
-            if(receiverHoldsMain && slot.hostCategory==1){
-                recoveryLog("MainAudio post-call media resumed with nonzero PCM; checking receiver loan terms")
-                update(1,allowLoan=true)
-            }
-        }
+        // Music samples after the call are the strongest evidence that the host still wants main
+        // audio; they re-arm a slot whose loan the receiver refused, without waiting for a return.
+        if(category==1 && nonzero && callPending)resumeAfterCall(force=false)
         val target=slot.wanted?.takeIf{it.category==category}?:return
         if(category==1 && !target.sawNonzero && nonzero){
             target.sawNonzero=true
@@ -190,7 +257,12 @@ internal class HostAudioFollower(
                             synchronized(this@HostAudioFollower){
                                 if(!closed && slot.wanted===target){
                                     slot.installed=target
-                                    if(target.category==1)target.mediaReady={mediaReady(new)}
+                                    if(target.category==1){
+                                        target.mediaReady={mediaReady(new)}
+                                        // The debt is settled by a real stream, not by an announcement.
+                                        if(callPending)log("MainAudio post-call music re-attached after $resumeAttempts resume attempt(s)")
+                                        callPending=false;resumeAt=0L;resumeAttempts=0
+                                    }
                                     slot.pending?.takeIf{nanoTime()-it.time<=100_000_000L}
                                         ?.let{forward(it.data,target.category,it.format)}
                                     slot.pending=null
@@ -203,6 +275,8 @@ internal class HostAudioFollower(
                         synchronized(this@HostAudioFollower){
                             if(!closed && slot.wanted===target){
                                 attempted=null
+                                if(target.postCallLoan)
+                                    log("MainAudio post-call loan not granted; retry on fresh host media (attempt=$resumeAttempts)")
                                 if(beforeOpen!=ownerReturns)slot.changes.trySend(Unit) else slot.awaitingOwner=target
                             }
                         }

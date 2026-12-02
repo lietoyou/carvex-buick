@@ -284,4 +284,67 @@ class HostAudioFollowerTest {
         state(1,0);follower.pcm(data,1,pcm)
         assertEquals(listOf("setup1","attach1","pcm1","pcm1","pcm1","close1","ack1"),events)
     }
+
+    // 现场顺序（session 0a05f307，2026-12-02 09:56:55–09:57:14）：SCO 先到、音乐先被宿主停掉、
+    // 车机随后声明 main audio 所有权、通话状态最后才翻转。旧实现把“通话打断音乐”记在一个一次性
+    // 标记里，期间任何 host STOP 都会把它抹掉，通话结束后就再也没有重建主音频的入口。
+    @Test fun phoneCallAfterScoAndHostStopStillResumesMusicWhenItEnds()=run {
+        val ack=CompletableDeferred<Unit>()
+        start();state(1,1);yield()
+        assertEquals(listOf("setup1","attach1"),events)
+        handsFree(true)                 // 09:56:55 HFP audio connected
+        state(1,0)                      // 09:56:56 host pauses
+        follower.receiverMainAudio(true) // 09:56:58 receiver declares ACC ownership
+        follower.phoneCall(true)         // 09:56:59 call confirmed
+        state(1,1)                       // 09:57:13 host lane wakes
+        follower.phoneCall(false)        // 09:57:13 call ends, SCO still up
+        handsFree(false)                 // 09:57:14 HFP audio gone
+        ack.complete(Unit);yield()
+        assertEquals(listOf(1),loanRequests)
+        assertEquals(2,events.count{it=="setup1"})
+        assertEquals(2,events.count{it=="attach1"})
+        repeat(3){follower.pcm(byteArrayOf(1,0,0,0),1,pcm)}
+        yield()
+        assertEquals("pcm1",events.last())
+    }
+
+    @Test fun postCallResumeSurvivesAHostPauseAndALaterRestart()=run {
+        start();state(1,1);handsFree(true);state(1,0)
+        follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
+        handsFree(false);follower.phoneCall(false);yield()
+        assertEquals("the call end must arm the resume even though the host paused mid-call",1,loanRequests.size)
+        // 宿主在通话结束后又停了一次（真实日志 09:57:24），随后才重新出声。
+        state(1,0);yield();state(1,1);yield()
+        assertEquals(2,events.count{it=="setup1"})
+        assertEquals("a host STOP after the call must not cancel the resume",2,events.count{it=="attach1"})
+    }
+
+    @Test fun refusedPostCallLoanIsRetriedOnFreshMedia()=run {
+        setup={throw MainAudioOwnership.ReceiverHeld()}
+        start();state(1,1);handsFree(true);state(1,0)
+        follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
+        handsFree(false);follower.phoneCall(false);yield()
+        assertEquals(listOf(1),loanRequests)
+        assertFalse("attach1" in events)
+        // 车机拒绝借出后，宿主继续给音乐样本：按节流重试，而不是永久停在 awaitingOwner。
+        setup={};now+=3_000_000_000L
+        follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()
+        assertEquals(listOf(1,1),loanRequests)
+        assertEquals(1,events.count{it=="attach1"})
+        assertEquals("pcm1",events.last())
+    }
+
+    @Test fun receiverTakeAfterPostCallResumeIsNotFoughtAgain()=run {
+        start();state(1,1);handsFree(true);state(1,0)
+        follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
+        handsFree(false);follower.phoneCall(false);yield()
+        assertEquals(2,events.count{it=="attach1"})
+        // 通话结束后车机再次收回 main audio（本地语音/提示）：让出去，不反复抢。
+        follower.receiverMainAudio(true);yield()
+        assertEquals("ack1",events.last())
+        repeat(5){follower.pcm(byteArrayOf(1,0,0,0),1,pcm)}
+        yield()
+        assertEquals(listOf(1),loanRequests)
+        assertEquals(2,events.count{it=="attach1"})
+    }
 }
