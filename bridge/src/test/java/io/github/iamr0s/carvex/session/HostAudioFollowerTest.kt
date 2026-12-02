@@ -334,8 +334,21 @@ class HostAudioFollowerTest {
         assertEquals("pcm1",events.last())
     }
 
-    @Test fun receiverTakeAfterPostCallResumeIsNotFoughtAgain()=run {
+    @Test fun aNewHostPlayAfterTheRetryCapStillResumesMusic()=run {
+        setup={throw MainAudioOwnership.ReceiverHeld()}
         start();state(1,1);handsFree(true);state(1,0)
+        follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
+        handsFree(false);follower.phoneCall(false)
+        repeat(12){now+=1_500_000_000L;follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()}
+        assertTrue("retries are capped while the receiver keeps holding",loanRequests.size in 8..10)
+        setup={}
+        // 用户挂断后自己按下播放：新的 START 重新打开恢复，不因上限永远静音。
+        state(1,0);state(1,1);follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()
+        assertEquals(1,events.count{it=="attach1"})
+        assertEquals("pcm1",events.last())
+    }
+
+    @Test fun receiverTakeAfterPostCallResumeIsNotFoughtAgain()=run {        start();state(1,1);handsFree(true);state(1,0)
         follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
         handsFree(false);follower.phoneCall(false);yield()
         assertEquals(2,events.count{it=="attach1"})

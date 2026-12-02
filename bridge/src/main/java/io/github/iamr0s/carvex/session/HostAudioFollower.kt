@@ -36,7 +36,7 @@ internal class HostAudioFollower(
          * Without it every 40 ms PCM block would re-announce changeModes. */
         private const val RESUME_SPACING_NS=1_500_000_000L
         /** A receiver that keeps re-declaring ownership is not argued with forever. */
-        private const val RESUME_ATTEMPTS=6
+        private const val RESUME_ATTEMPTS=10
     }
     private val types=mapOf(1 to musicRoute.route.type,2 to CarPlayAudioPlan.alternate.type,3 to CarPlayAudioPlan.assistant.type)
     private val slots=types.values.associateWith{Slot()}
@@ -58,6 +58,7 @@ internal class HostAudioFollower(
     private var callPending=false
     private var resumeAt=0L
     private var resumeAttempts=0
+    private var hostStopped=false
     private var closed=false
     private var started=false
     private var ownerReturns=0L
@@ -177,6 +178,12 @@ internal class HostAudioFollower(
         reported[category]=state==1
         val slot=slots.getValue(types.getValue(category))
         if(state==0 && slot.wanted?.category==category)slot.pending=null
+        if(category==1){
+            // A fresh host START is a new play event: it re-opens a resume that hit its attempt cap
+            // (a user pause/resume after a call must not stay silent).
+            if(state==0)hostStopped=true
+            else if(hostStopped){hostStopped=false;resumeAttempts=0;resumeAt=0L}
+        }
         update(category)
         // A host STOP during the call used to drop the resume for good. callPending now outlives it,
         // so both the START that follows the call and a later pause/resume can still re-arm music.
