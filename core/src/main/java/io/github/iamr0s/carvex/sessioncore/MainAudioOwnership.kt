@@ -16,7 +16,10 @@ package io.github.iamr0s.carvex.sessioncore
  * it was accepted; it may throw, because an unreachable control session is not an ownership decision.
  */
 class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan:suspend (Boolean)->Boolean,
-    private val announceHold:suspend (Boolean)->Boolean) {
+    private val announceHold:suspend (Boolean)->Boolean,
+    /** 通话结束后的"重新声明"：与会话开始时同一条快照（主音频属于手机），不是借用。
+     *  车机可以拒绝；拒绝不是错误，调用方随后退回借用。 */
+    private val announceReclaim:suspend (Boolean)->Boolean=announceHold) {
     constructor(log:(String)->Unit,announceHold:suspend (Boolean)->Boolean):this(log,{false},announceHold)
     enum class State { UNKNOWN,OURS,THEIRS }
     class ReceiverHeld:IllegalStateException("Main audio is owned by the receiver; new main SETUP suppressed")
@@ -34,12 +37,16 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
     @Synchronized fun ownHoldAccepted():Boolean=announced
 
     /** Diagnostic only: no timeout/retry or ownership change is introduced here. */
-    private suspend fun announceObserved(phone:Boolean,loan:Boolean=false):Boolean {
+    private suspend fun announceObserved(phone:Boolean,loan:Boolean=false,reclaim:Boolean=false):Boolean {
         val began=System.nanoTime()
-        val mode=if(loan)"post-call-loan" else "permanent"
+        val mode=if(reclaim)"post-call-reclaim" else if(loan)"post-call-loan" else "permanent"
         log("MainAudio transition phase=begin phone=$phone mode=$mode monoNs=$began owner="+state().name.lowercase())
         try{
-            val accepted=if(loan)announceLoan(phone) else announceHold(phone)
+            val accepted=when{
+                reclaim->announceReclaim(phone)
+                loan->announceLoan(phone)
+                else->announceHold(phone)
+            }
             log("MainAudio transition phase=end phone=$phone accepted=$accepted mode=$mode elapsedMs="+
                 (System.nanoTime()-began)/1_000_000)
             return accepted
@@ -73,14 +80,36 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
     suspend fun takeOwn(postCallLoan:Boolean=false){
         var loan=false
+        var reclaim=false
         val version=synchronized(this){
             if(state==State.OURS && announced)return
-            loan=state==State.THEIRS && postCallLoan
-            if(state==State.THEIRS && !loan){
-                log("MainAudio SETUP deferred until receiver returns ownership")
-                throw ReceiverHeld()
+            if(state==State.THEIRS){
+                if(!postCallLoan){
+                    log("MainAudio SETUP deferred until receiver returns ownership")
+                    throw ReceiverHeld()
+                }
+                reclaim=true
             }
             receiverVersion.also{pendingVersion=it}
+        }
+        if(reclaim){
+            // 真机上的 iPhone 不会"借"主音频：通话结束后它只是重新声明自己是媒体来源
+            // （与会话开始时同一条快照），由车机决定是否接受。先走这条，才和车机兼容。
+            val accepted=try{announceObserved(true,reclaim=true)}finally{synchronized(this){pendingVersion=null}}
+            synchronized(this){
+                if(receiverVersion!=version){
+                    if(state==State.OURS)return
+                    throw ReceiverHeld()
+                }
+                if(accepted){
+                    borrowed=false;state=State.OURS;announced=true
+                    log("MainAudio owner=ours; post-call reclaim accepted")
+                    return
+                }
+                pendingVersion=receiverVersion
+            }
+            log("MainAudio post-call reclaim refused; retrying with a declared loan")
+            loan=true
         }
         val accepted=try{announceObserved(true,loan)}finally{synchronized(this){pendingVersion=null}}
         synchronized(this){

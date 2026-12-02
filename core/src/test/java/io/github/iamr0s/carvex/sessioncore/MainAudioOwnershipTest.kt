@@ -11,7 +11,7 @@ class MainAudioOwnershipTest {
     @Test fun postCallLoanRequiresAcceptanceAndIsReturnedOnMediaStop()=runBlocking {
         var granted=false
         val loans=mutableListOf<Boolean>()
-        val owner=MainAudioOwnership({}, {phone->loans+=phone;granted}, {error("unexpected permanent take")})
+        val owner=MainAudioOwnership({}, {phone->loans+=phone;granted}, {error("unexpected permanent take")}, {false})
         owner.receiverDeclared(true)
         try{owner.takeOwn(postCallLoan=true);fail("loan refused")}catch(_:MainAudioOwnership.ReceiverHeld){}
         assertFalse(owner.allowsMainSend())
@@ -22,9 +22,34 @@ class MainAudioOwnershipTest {
         assertEquals(listOf(true,true,false),loans)
         assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
     }
+    /** 通话结束后先像 iPhone 那样重新声明"主音频属于手机"，被接受就不走借用。 */
+    @Test fun postCallReclaimIsPreferredOverALoan()=runBlocking {
+        val reclaims=mutableListOf<Boolean>()
+        val owner=MainAudioOwnership({}, {error("must not borrow when the reclaim is accepted")},
+            {error("reclaim uses its own announcer")}, {phone->reclaims+=phone;true})
+        owner.receiverDeclared(true)
+        owner.takeOwn(postCallLoan=true)
+        assertTrue(owner.allowsMainSend())
+        assertEquals(listOf(true),reclaims)
+        // 重新声明的永久的持有：宿主停媒体时保留协商结果，不把主音频还回去。
+        owner.lastStreamClosed(true)
+        assertEquals(MainAudioOwnership.State.OURS,owner.state())
+    }
+    @Test fun refusedReclaimFallsBackToADeclaredLoan()=runBlocking {
+        val calls=mutableListOf<String>()
+        val owner=MainAudioOwnership({}, {calls+="loan";true}, {calls+="hold";true}, {calls+="reclaim";false})
+        owner.receiverDeclared(true)
+        owner.takeOwn(postCallLoan=true)
+        assertTrue(owner.allowsMainSend())
+        assertEquals(listOf("reclaim","loan"),calls)
+        // 借用是要还的：宿主停媒体时把主音频交回车机。
+        owner.lastStreamClosed(true)
+        assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
+    }
     @Test fun newReceiverTakeInvalidatesInFlightPostCallLoan()=runBlocking {
         lateinit var owner:MainAudioOwnership
-        owner=MainAudioOwnership({}, {owner.receiverDeclared(true);true}, {error("unexpected permanent take")})
+        owner=MainAudioOwnership({}, {owner.receiverDeclared(true);true}, {error("unexpected permanent take")},
+            {owner.receiverDeclared(true);true})
         owner.receiverDeclared(true)
         try{owner.takeOwn(postCallLoan=true);fail("newer take must win")}catch(_:MainAudioOwnership.ReceiverHeld){}
         assertFalse(owner.allowsMainSend())

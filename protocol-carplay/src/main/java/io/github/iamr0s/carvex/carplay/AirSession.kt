@@ -107,12 +107,16 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     @Volatile var receiverMainAudio:((held:Boolean)->Unit)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
-    private val audioOwnership:MainAudioOwnership=MainAudioOwnership(log,{announceMainAudio(it,true)},{announceMainAudio(it,false)})
-    private suspend fun announceMainAudio(phone:Boolean,loan:Boolean):Boolean = synchronized(modesWireLock){
+    private val audioOwnership:MainAudioOwnership=MainAudioOwnership(log,{announceMainAudio(it,true)},{announceMainAudio(it,false)},
+        {announceMainAudio(it,false,reclaim=true)})
+    private suspend fun announceMainAudio(phone:Boolean,loan:Boolean,reclaim:Boolean=false):Boolean = synchronized(modesWireLock){
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
         val notification=synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
             if(loan && phone && screenModes.phoneCallEntity!=0)return false
+            // 通话结束后重新声明主音频属于手机（iPhone 的行为）时，车机还在报通话就先不发：
+            // 那说明通话还没真正结束，抢回来只会切掉车机的通话音频。
+            if(reclaim && screenModes.phoneCallEntity!=0)return false
             val proposed=screenModes.audioState(phone,loan)?:return false
             mapOf("type" to "modesChanged","params" to screenModes.params(proposed))
         }
