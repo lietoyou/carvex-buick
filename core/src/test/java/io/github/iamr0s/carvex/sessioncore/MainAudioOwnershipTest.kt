@@ -8,6 +8,27 @@ import java.util.concurrent.atomic.AtomicInteger
 /** The ownership decision is what keeps a second main stream from being opened while the receiver
  *  owns main audio, so each transition is pinned here rather than only in the transport tests. */
 class MainAudioOwnershipTest {
+    @Test fun postCallLoanRequiresAcceptanceAndIsReturnedOnMediaStop()=runBlocking {
+        var granted=false
+        val loans=mutableListOf<Boolean>()
+        val owner=MainAudioOwnership({}, {phone->loans+=phone;granted}, {error("unexpected permanent take")})
+        owner.receiverDeclared(true)
+        try{owner.takeOwn(postCallLoan=true);fail("loan refused")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        assertFalse(owner.allowsMainSend())
+        granted=true
+        owner.takeOwn(postCallLoan=true);owner.takeOwn()
+        assertTrue(owner.allowsMainSend())
+        owner.lastStreamClosed(true)
+        assertEquals(listOf(true,true,false),loans)
+        assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
+    }
+    @Test fun newReceiverTakeInvalidatesInFlightPostCallLoan()=runBlocking {
+        lateinit var owner:MainAudioOwnership
+        owner=MainAudioOwnership({}, {owner.receiverDeclared(true);true}, {error("unexpected permanent take")})
+        owner.receiverDeclared(true)
+        try{owner.takeOwn(postCallLoan=true);fail("newer take must win")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        assertFalse(owner.allowsMainSend())
+    }
     @Test fun oldSenderCannotTransmitOrReleaseReturnedOwnership()=runBlocking {
         val announce=Announce()
         val owner=ownerWith(announce)

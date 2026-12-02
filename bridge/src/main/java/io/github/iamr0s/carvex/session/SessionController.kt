@@ -529,29 +529,27 @@ class SessionController(
             val up=if(down)sendHostKey(code,false) else false
             return down&&up
         }
-        // null toggles an accepted Siri activation; explicit manual START/STOP share order.
-        val voiceOutput=Channel<Boolean?>(8)
+        val voiceOutput=Channel<Boolean>(8)
         r.own(AutoCloseable{voiceToggle.close();voiceOutput.cancel()})
         sessionScope.launch(Dispatchers.IO){
             for(requestedStart in voiceOutput){
                 if(ended.get())break
                 val dispatchBegan=System.nanoTime()
                 var dispatchOutcome="failed"
-                BridgeStore.log(id,"Voice dispatch phase=begin requested="+(requestedStart?.toString()?:"toggle")+
+                BridgeStore.log(id,"Voice dispatch phase=begin requested="+requestedStart+
                     " monoNs="+dispatchBegan)
                 val dispatch:(Boolean)->Boolean={start->
                     keyMapper?.let{mapper->
                         val code=if(start)mapper.voiceStart() else mapper.voiceStop()
                         val down=sendHostKey(code,true)
                         val up=if(down)sendHostKey(code,false) else false
-                        BridgeStore.log(id,"CarWith voice toggle key="+code+" downAccepted="+down+" cleanupUp="+up)
+                        BridgeStore.log(id,"CarWith voice key="+code+" downAccepted="+down+" cleanupUp="+up)
                         // CarWith acts on DOWN; failed UP cleanup must not misreport the opposite state.
                         down
                     }?:false
                 }
                 val accepted=try{
-                    val result=if(requestedStart==null)voiceToggle.toggle(dispatch)
-                        else voiceToggle.request(requestedStart,dispatch)
+                    val result=voiceToggle.request(requestedStart,dispatch)
                     dispatchOutcome=if(result)"accepted" else "rejected"
                     result
                 }finally{
@@ -571,7 +569,7 @@ class SessionController(
                 BridgeStore.log(id,"Voice speech preparation newSetupRequested="+newSetup+
                     "; false may mean already prepared or request coalesced")
             }
-            val accepted=voiceToggle.button(raw){voiceOutput.trySend(null).isSuccess}
+            val accepted=voiceToggle.button(raw){start->voiceOutput.trySend(start).isSuccess}
             BridgeStore.log(id,"CarPlay Siri action="+raw+" adapterAccepted="+accepted+
                 " localRequestedActive="+voiceToggle.isRequestedActive+" hostRunningConfirmed=false")
             return accepted
@@ -810,7 +808,10 @@ class SessionController(
             // AirSession, or prevents its preparation after an earlier null snapshot.
             if(disconnecting)throw CancellationException("User disconnect before AirPlay preparation")
             musicAir.set(air)
-            if(follower!=null)air.receiverMainAudio=follower::receiverMainAudio
+            if(follower!=null){
+                air.receiverMainAudio=follower::receiverMainAudio
+                air.controllerCallChanged=follower::phoneCall
+            }
             air.requestViewAreas=requestedViewport!=null
             if(guidance!=null)air.navigationFeedback={
                 guidance.setEnabled(navigationCardEnabled())
@@ -852,10 +853,10 @@ class SessionController(
                         val message="跟随 CarWith · 已建通道 ${audio.categories().sorted()}"+(error?.let{" · $it"}?:"")
                         BridgeStore.update(id){it.copy(audioStatus=message)}
                     }
-                    follower.start(sessionScope,open={category,format,current->
+                    follower.start(sessionScope,open={category,format,current,postCallLoan->
                         air.createAudio(category,format,if(category==3 && onDemandMic.get()){pcm,source->
                             current() && follower.microphoneWanted() && audio.microphone(pcm,source)
-                        }else null,current)
+                        }else null,current,postCallLoan)
                     },attach={audio.attach(it);reportAudio()},retire={stream,hostStopped->
                         if(hostStopped)stream.closeForHostStop()
                         audio.detach(stream);reportAudio();stream.awaitTeardown()

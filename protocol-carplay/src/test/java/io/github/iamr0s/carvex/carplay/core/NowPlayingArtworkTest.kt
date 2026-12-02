@@ -55,23 +55,23 @@ class NowPlayingArtworkTest {
         assertEquals(listOf(4,2,4),p.commands());p.art.reply(129,1);p.art.reply(129,5)
         p.art.reply(130,1);assertArrayEquals(byteArrayOf(130.toByte(),192.toByte(),3),p.file.last())
     }
-    @Test fun preparedCoverOnNextItemClearsEvenWhenBothSongsUseTheSameJpeg(){
+    @Test fun preparedCoverGetsTheFirstReferenceOnEachTrackEvenWithIdenticalJpegs(){
         val p=Peer();p.art.subscription(true)
         repeat(2){i->
-            val blank=128+i*2
+            val id=128+i
             p.art.replaceItem(byteArrayOf(7))
-            assertEquals(blank,p.ids.last())
-            assertEquals(0L,java.nio.ByteBuffer.wrap(p.file.last(),2,8).long)
-            p.art.reply(blank,1);p.art.reply(blank,5)
-            p.art.reply(blank+1,1)
-            assertArrayEquals(byteArrayOf((blank+1).toByte(),192.toByte(),7),p.file.last())
-            p.art.reply(blank+1,5)
+            assertEquals(id,p.ids.last())
+            assertEquals(1L,java.nio.ByteBuffer.wrap(p.file.last(),2,8).long)
+            p.art.reply(id,1)
+            assertArrayEquals(byteArrayOf(id.toByte(),192.toByte(),7),p.file.last())
+            p.art.reply(id,5)
         }
-        assertEquals(listOf(128,129,130,131),p.ids)
+        assertEquals(listOf(128,129),p.ids)
     }
     @Test fun revisedCoverSupersedesProvisionalImageWhileTheTitledClearIsInFlight(){
         for(started in listOf(false,true)){
-            val p=Peer();p.art.subscription(true);p.art.replaceItem(byteArrayOf(3))
+            val p=Peer();p.art.subscription(true);p.art.replaceItem(null)
+            p.art.update(byteArrayOf(3))
             if(started)p.art.reply(128,1)
             p.art.update(byteArrayOf(7))
             assertEquals(listOf(128),p.ids)

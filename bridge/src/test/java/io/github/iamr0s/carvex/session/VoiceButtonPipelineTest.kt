@@ -17,9 +17,9 @@ class VoiceButtonPipelineTest {
     }
     private class Pipeline(allowMissingCSeq:Boolean=false) {
         val voice=VoiceButtonToggle()
-        val queue=ArrayDeque<Boolean?>()
+        val queue=ArrayDeque<Boolean>()
         val delivered=mutableListOf<Pair<Int,Boolean>>()
-        private val requests=SiriRequests(allowMissingCSeq){action->voice.button(action){queue.addLast(null);true}}
+        private val requests=SiriRequests(allowMissingCSeq){action->voice.button(action){start->queue.addLast(start);true}}
 
         fun handle(cseq:String?,action:Any):Int=requests.handle(RtspMessage(
             "POST /command RTSP/1.0",if(cseq==null)emptyMap()else mapOf("cseq" to cseq),
@@ -35,7 +35,7 @@ class VoiceButtonPipelineTest {
                     if(downAccepted)delivered+=code to false
                     downAccepted
                 }
-                if(requested==null)voice.toggle(dispatch)else voice.request(requested,dispatch)
+                voice.request(requested,dispatch)
             }
         }
     }
@@ -63,8 +63,8 @@ class VoiceButtonPipelineTest {
 
         assertEquals(200,path.handle("5",2));assertEquals(1,path.queue.size)
         path.drain()
-        assertEquals(listOf(8107 to true,8107 to false,8108 to true,8108 to false),path.delivered)
-        assertFalse(path.voice.isRequestedActive)
+        assertEquals(listOf(8107 to true,8107 to false,8107 to true,8107 to false),path.delivered)
+        assertTrue(path.voice.isRequestedActive)
 
         assertEquals(200,path.handle("3",3)) // An older cached request cannot rearm the input.
         assertEquals(200,path.handle("11",2));assertTrue(path.queue.isEmpty())
@@ -85,7 +85,7 @@ class VoiceButtonPipelineTest {
         assertEquals(listOf(8107 to true,8107 to false),event.delivered)
         assertEquals(200,event.handle(null,3));assertTrue(event.queue.isEmpty())
         assertEquals(200,event.handle(null,2));event.drain()
-        assertEquals(listOf(8107 to true,8107 to false,8108 to true,8108 to false),event.delivered)
+        assertEquals(listOf(8107 to true,8107 to false,8107 to true,8107 to false),event.delivered)
     }
 
     @Test fun rejectedCarWithStartDoesNotTurnTheNextClickIntoAStop(){
@@ -108,7 +108,7 @@ class VoiceButtonPipelineTest {
         path.queue.addLast(false) // Manual 8108 command.
         assertEquals(200,path.handle("3",2));assertEquals(200,path.handle("4",3))
         path.drain()
-        assertEquals(listOf(8107 to true,8107 to false,8108 to true,8108 to false,
+        assertEquals(listOf(8107 to true,8107 to false,8107 to true,8107 to false,
             8108 to true,8108 to false,8107 to true,8107 to false),path.delivered)
         assertTrue(path.voice.isRequestedActive)
     }

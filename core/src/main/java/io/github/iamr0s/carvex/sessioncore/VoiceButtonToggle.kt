@@ -1,6 +1,6 @@
 package io.github.iamr0s.carvex.sessioncore
 
-/** Product adapter: action 2 immediately requests a toggle; action 3 rearms without sending STOP.
+/** Product adapter: action 2 requests a fresh wake; action 3 rearms without sending STOP.
  * Neither pairing nor physical button edges are assumed. State is local, not CarWith-confirmed VR. */
 class VoiceButtonToggle:AutoCloseable {
     private val lock=Any()
@@ -11,7 +11,7 @@ class VoiceButtonToggle:AutoCloseable {
 
     val isRequestedActive:Boolean get()=synchronized(lock){!closed&&requestedActive}
 
-    fun button(action:Int,enqueue:()->Boolean):Boolean {
+    fun button(action:Int,enqueue:(Boolean)->Boolean):Boolean {
         val token=synchronized(lock){
             if(closed)return false
             when(action){
@@ -25,7 +25,7 @@ class VoiceButtonToggle:AutoCloseable {
         }
         var accepted=false
         var committed=false
-        try{accepted=enqueue()}finally{
+        try{accepted=enqueue(true)}finally{
             synchronized(lock){
                 if(!closed){
                     // A failed old enqueue must not clear a newer activation after action 3.

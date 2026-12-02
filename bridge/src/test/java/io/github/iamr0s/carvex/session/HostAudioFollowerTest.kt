@@ -19,12 +19,14 @@ class HostAudioFollowerTest {
         val follower=HostAudioFollower({_,category,_->events+="pcm$category"},nanoTime={now},firstMediaPcm={format,_->firstNonzero+=format},
             recoveryLog={recovery+=it})
         var senderReady=true
+        val loanRequests=mutableListOf<Int>()
         var setup:suspend (Int)->Unit={}
         var bind:suspend (Int)->Unit={}
         var teardown:suspend (Int)->Unit={}
         var lastClosed:suspend (Boolean)->Unit={}
-        fun start()=follower.start(scope,open={category,_,current->
+        fun start()=follower.start(scope,open={category,_,current,postCallLoan->
             assertTrue(current())
+            if(postCallLoan)loanRequests+=category
             events+="setup$category";setup(category);Wire(category)
         },attach={bind(it.category);events+="attach${it.category}"},retire={wire,hostStopped->
             events+="close${wire.category}";wire.close()
@@ -147,7 +149,7 @@ class HostAudioFollowerTest {
         assertEquals(2,events.count{it=="setup1"})
     }
 
-    @Test fun handsFreeReleaseWithOngoingMusicWaitsForExplicitReceiverReturn()=run {
+    @Test fun scoWithoutConfirmedCallWaitsForExplicitReceiverReturn()=run {
         val oldClosed=CompletableDeferred<Unit>()
         teardown={if(it==1)oldClosed.await()}
         start();state(1,1);handsFree(true);state(1,0);follower.receiverMainAudio(true)
@@ -157,6 +159,21 @@ class HostAudioFollowerTest {
         follower.receiverMainAudio(false);yield();follower.pcm(data,1,pcm)
         assertEquals("pcm1",events.last());assertEquals(2,events.count{it=="attach1"})
         assertFalse("close2" in events)
+    }
+
+    @Test fun confirmedCallResumesOnlyOnFreshMusicAfterTeardownAndBothCallSignalsEnd()=run {
+        val ack=CompletableDeferred<Unit>();teardown={if(it==1)ack.await()}
+        val music=byteArrayOf(1,0,0,0)
+        start();state(1,1);handsFree(true);state(1,0);follower.receiverMainAudio(true)
+        follower.phoneCall(true);state(1,1);handsFree(false);follower.pcm(music,1,pcm);yield()
+        assertTrue(loanRequests.isEmpty())
+        follower.phoneCall(false);follower.pcm(data,1,pcm);yield()
+        repeat(3){follower.pcm(music,1,pcm)};yield();assertTrue(loanRequests.isEmpty())
+        ack.complete(Unit);yield()
+        assertEquals(listOf(1),loanRequests);assertEquals(2,events.count{it=="attach1"})
+        follower.receiverMainAudio(true);yield()
+        repeat(3){follower.pcm(music,1,pcm)};yield()
+        assertEquals("ack1",events.last());assertEquals(listOf(1),loanRequests)
     }
 
     @Test fun releaseBeforeHostStartOrAfterHostCancellationCannotStartPausedMusic()=run {

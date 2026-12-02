@@ -90,10 +90,12 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     private val modesWireLock=Any()
     private val phoneSignals=Channel<Unit>(Channel.CONFLATED)
     private val phonePublication=PhoneCallPublication()
+    @Volatile var controllerCallChanged:((Boolean)->Unit)?=null
     private val phoneMonitor=PhoneCallMonitor(context){active,source->
         synchronized(commandLock){
             if(!stopping){
                 screenModes.controllerCall=active
+                controllerCallChanged?.invoke(active)
                 log("PhoneCall observation source=$source active=$active entity=${screenModes.phoneCallEntity}")
                 phoneSignals.trySend(Unit)
             }
@@ -105,19 +107,20 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
     @Volatile var receiverMainAudio:((held:Boolean)->Unit)?=null
     var requestViewAreas=false
     /** Main audio ownership has to be settled before a main stream exists; see [MainAudioOwnership]. */
-    private val audioOwnership=MainAudioOwnership(log,::announceMainAudio)
-    private suspend fun announceMainAudio(phone:Boolean):Boolean = synchronized(modesWireLock){
+    private val audioOwnership:MainAudioOwnership=MainAudioOwnership(log,{announceMainAudio(it,true)},{announceMainAudio(it,false)})
+    private suspend fun announceMainAudio(phone:Boolean,loan:Boolean):Boolean = synchronized(modesWireLock){
         val control=client?:throw IllegalStateException("Main audio ownership needs a control session")
         val notification=synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
-            val proposed=screenModes.audioState(phone)?:return false
+            if(loan && phone && screenModes.phoneCallEntity!=0)return false
+            val proposed=screenModes.audioState(phone,loan)?:return false
             mapOf("type" to "modesChanged","params" to screenModes.params(proposed))
         }
         val reply=sendModes(control,notification)
         if("status" in reply && (reply["status"] as? Number)?.toLong()!=0L)return false
         synchronized(commandLock){
             if(!audioOwnership.pendingStillCurrent())return false
-            screenModes.commit(screenModes.audioState(phone)?:return false)
+            screenModes.commit(screenModes.audioState(phone,loan)?:return false)
             true
         }
     }
@@ -977,6 +980,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     fun number(key:String)=main[key] as? Number
                     log("MainAudio receiver request transfer=${number("transferType")} priority=${number("transferPriority")}"+
                         " take=${number("takeConstraint")} borrow=${number("borrowConstraint")} resources=${entries.size}"+
+                        " loanFields=${listOf("borrowID","unborrowID","unborrowConstraint").associateWith{main[it]?.toString()?.take(40)}}"+
+                        " appStates="+(params["appStates"] as? List<*>)?.filterIsInstance<Map<*,*>>()?.map{
+                            it.filterKeys{key->key in listOf("appStateID","state","speechMode")}.mapValues{(_,v)->v.takeIf{it is Boolean || it is Number}}
+                        }+
                         " applicable=${proposed!=null}")
                 }
                 if(proposed==null){
@@ -1149,18 +1156,18 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
         navigationSubscription?.let{runtime.sendNavigation(it,0x5204,NavigationGuidance.laneGuidance(values))}==true
     /** Prefer implemented wireless codec from the announcement; PCM is an explicit compatibility fallback. */
     suspend fun createAudio(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?=null,
-        stillWanted:()->Boolean={true}):CarPlayAudioStream = withContext(Dispatchers.IO){
+        stillWanted:()->Boolean={true},postCallLoan:Boolean=false):CarPlayAudioStream = withContext(Dispatchers.IO){
         val began=System.nanoTime()
         log("Audio setup gate category=$category phase=wait monoNs=$began")
         audioSetupLock.lock()
         try{
             log("Audio setup gate category=$category phase=entered waitMs="+(System.nanoTime()-began)/1_000_000)
             check(stillWanted()){"Host already withdrew audio demand"}
-            createAudioLocked(category,source,onMicrophone,stillWanted)
+            createAudioLocked(category,source,onMicrophone,stillWanted,postCallLoan)
         }finally{audioSetupLock.unlock()}
     }
     private suspend fun createAudioLocked(category:Int,source:PcmFormat,onMicrophone:(suspend (ByteArray,PcmFormat)->Boolean)?,
-        stillWanted:()->Boolean):CarPlayAudioStream {
+        stillWanted:()->Boolean,postCallLoan:Boolean=false):CarPlayAudioStream {
         check(!stopping){"Audio session stopping"}
         val wantsInput=category==3&&onMicrophone!=null
         val selected=CarPlayAudioPlan.selectPlayback(receiverAudio,category,source,
@@ -1248,7 +1255,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 try{
                     log("Audio ownership category=$category phase=entered waitMs="+(System.nanoTime()-ownershipBegan)/1_000_000)
                     check(stillWanted()){"Host already withdrew audio demand"}
-                    audioOwnership.takeOwn()
+                    audioOwnership.takeOwn(postCallLoan=modes3B && category==1 && postCallLoan)
                     mainAudioUsers.incrementAndGet();owned.set(true)
                     log("Audio ownership category=$category phase=reserved users="+mainAudioUsers.get())
                 }

@@ -148,13 +148,17 @@ class PlayerArtworkListener : NotificationListenerService() {
             val artist=text("ucar.media.metadata.UCAR_ARTIST",MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             val title=playerTrackTitle(text("ucar.media.metadata.UCAR_TITLE"),text(MediaMetadata.METADATA_KEY_TITLE),
                 text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),!artist.isNullOrBlank())?:return null
-            val raw=m.description.iconUri?.toString() ?: (if(owner=="com.ximalaya.ting.android") text("hicar.media.metadata.ICON_URL") else null)
+            val taggedBitmap=sequenceOf(MediaMetadata.METADATA_KEY_ART,MediaMetadata.METADATA_KEY_ALBUM_ART)
+                .mapNotNull{m.getBitmap(it)}.firstOrNull{!it.isRecycled}
+            val taggedUri=text(MediaMetadata.METADATA_KEY_ART_URI,MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+            val raw=taggedUri ?: if(taggedBitmap==null) m.description.iconUri?.toString()
+                ?: (if(owner=="com.ximalaya.ting.android") text("hicar.media.metadata.ICON_URL") else null) else null
             val uri=raw?.takeIf{it.length in 1..4096}?.let{
                 val u=Uri.parse(it)
                 if(u.scheme=="content"&&!u.authority.isNullOrBlank()&&u.userInfo==null)u
                 else PlayerCover.secureCoverAddress(it)?.let{safe->Uri.parse(safe.toString())}
             }
-            val bitmap=m.description.iconBitmap?.takeUnless{it.isRecycled}
+            val bitmap=taggedBitmap ?: if(taggedUri==null || uri==null)m.description.iconBitmap?.takeUnless{it.isRecycled} else null
             val cover=if(uri!=null||bitmap!=null)PlayerCover(bitmap,bitmap?.generationId?:0,uri,owner) else null
             val song=PlayerSong(owner,title,artist,m.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf{it in 1..0xffffffffL},
                 text(MediaMetadata.METADATA_KEY_ALBUM),text(MediaMetadata.METADATA_KEY_MEDIA_ID),cover)

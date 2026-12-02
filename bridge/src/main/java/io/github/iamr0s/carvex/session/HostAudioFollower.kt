@@ -15,7 +15,7 @@ internal class HostAudioFollower(
     private val firstMediaPcm:(PcmFormat,Int)->Unit={_,_->},
     private val recoveryLog:(String)->Unit={}
 ):AutoCloseable {
-    private class Request(val category:Int){
+    private class Request(val category:Int,val postCallLoan:Boolean=false){
         var sawNonzero=false
         var mediaReady:(()->Boolean)?=null
         var repaired=false
@@ -40,17 +40,21 @@ internal class HostAudioFollower(
     private var microphone=false
     private var handsFreeBusy=false
     private var receiverHoldsMain=false
+    private var interruptedMusic=false
+    private var observedCall=false
+    private var phoneActive=false
     private var closed=false
     private var started=false
     private var ownerReturns=0L
 
     @Synchronized fun receiverMainAudio(held:Boolean){
         if(closed)return
+        if(held && !handsFreeBusy && !phoneActive)interruptedMusic=false
         if(receiverHoldsMain!=held){
             receiverHoldsMain=held
             recoveryLog("MainAudio receiver ${if(held)"take" else "return"}; host category=${slots.getValue(types.getValue(1)).hostCategory}")
-            update(1)
         }
+        update(1,allowLoan=false)
         if(held)return
         ownerReturns++
         for(slot in slots.values)if(slot.awaitingOwner!=null && slot.awaitingOwner===slot.wanted){
@@ -69,18 +73,30 @@ internal class HostAudioFollower(
     }
     @Synchronized fun handsFreeAudio(busy:Boolean){
         if(closed || busy==handsFreeBusy)return
+        if(busy){
+            interruptedMusic=slots.getValue(types.getValue(1)).installed?.category==1
+            observedCall=phoneActive
+        }
         handsFreeBusy=busy
+        if(!busy && !observedCall)interruptedMusic=false
         update(1)
     }
-    private fun update(category:Int){
+    @Synchronized fun phoneCall(active:Boolean){
+        phoneActive=active
+        if(active && handsFreeBusy)observedCall=true
+        if(active && slots.getValue(types.getValue(1)).wanted?.postCallLoan==true)update(1,allowLoan=false)
+    }
+    private fun update(category:Int,allowLoan:Boolean?=null){
         val type=types.getValue(category)
         val slot=slots.getValue(type)
         val previous=slot.wanted?.category
         // Overlapping callbacks don't confer priority: retain the incumbent until its host STOP.
         slot.hostCategory=slot.hostCategory?.takeIf(::wanted) ?: types.keys.firstOrNull{types[it]==type && wanted(it)}
-        val next=slot.hostCategory.takeUnless{receiverHoldsMain && type==musicRoute.route.type}
+        val loan=receiverHoldsMain && slot.hostCategory==1 && !handsFreeBusy && !phoneActive &&
+            (allowLoan?: (slot.wanted?.postCallLoan==true))
+        val next=slot.hostCategory.takeUnless{receiverHoldsMain && type==musicRoute.route.type && !loan}
         if(previous==next)return
-        slot.wanted=next?.let(::Request)
+        slot.wanted=next?.let{Request(it,loan)}
         slot.installed=null
         slot.awaitingOwner=null
         slot.repair=null
@@ -90,6 +106,7 @@ internal class HostAudioFollower(
     @Synchronized fun state(category:Int,state:Int){
         if(closed || category !in types || state !in 0..1)return
         reported[category]=state==1
+        if(category==1 && state==0 && !handsFreeBusy && !phoneActive)interruptedMusic=false
         val slot=slots.getValue(types.getValue(category))
         if(state==0 && slot.wanted?.category==category)slot.pending=null
         update(category)
@@ -105,6 +122,13 @@ internal class HostAudioFollower(
         // PCM carries samples, not lifecycle: neither an early nor a late block opens a stream.
         if(!reported[category])return
         val slot=slots.getValue(types.getValue(category))
+        if(category==1 && nonzero && interruptedMusic && observedCall && !handsFreeBusy && !phoneActive){
+            interruptedMusic=false
+            if(receiverHoldsMain && slot.hostCategory==1){
+                recoveryLog("MainAudio post-call media resumed with nonzero PCM; checking receiver loan terms")
+                update(1,allowLoan=true)
+            }
+        }
         val target=slot.wanted?.takeIf{it.category==category}?:return
         if(category==1 && !target.sawNonzero && nonzero){
             target.sawNonzero=true
@@ -125,7 +149,7 @@ internal class HostAudioFollower(
     @Synchronized fun microphoneWanted()=!closed && !receiverHoldsMain && microphone
 
     @Synchronized fun <T:AutoCloseable> start(
-        scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean)->T,attach:suspend (T)->Unit,
+        scope:CoroutineScope,open:suspend (Int,PcmFormat,()->Boolean,Boolean)->T,attach:suspend (T)->Unit,
         retire:suspend (stream:T,hostStopped:Boolean)->Unit,onError:(Int,Exception)->Unit,
         mediaReady:(T)->Boolean={true}
     ){
@@ -159,7 +183,7 @@ internal class HostAudioFollower(
                     val beforeOpen=synchronized(this@HostAudioFollower){ownerReturns}
                     try{
                         val current={synchronized(this@HostAudioFollower){!closed && slot.wanted===target}}
-                        val new=open(target.category,requireNotNull(format),current)
+                        val new=open(target.category,requireNotNull(format),current,target.postCallLoan)
                         stream=new
                         if(current()){
                             attach(new)

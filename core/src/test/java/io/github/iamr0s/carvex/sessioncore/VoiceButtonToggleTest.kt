@@ -9,7 +9,7 @@ import org.junit.Test
 class VoiceButtonToggleTest {
     @Test fun actionTwoEnqueuesImmediatelyAndActionThreeOnlyRearms(){
         val voice=VoiceButtonToggle();var queued=0
-        val enqueue={queued++;true}
+        val enqueue:(Boolean)->Boolean={queued++;true}
         assertFalse(voice.button(0,enqueue))
         assertTrue(voice.button(3,enqueue));assertEquals(0,queued)
         assertTrue(voice.button(2,enqueue));assertTrue(voice.button(2,enqueue))
@@ -30,16 +30,16 @@ class VoiceButtonToggleTest {
         assertEquals(2,attempts)
     }
 
-    @Test fun acceptedTogglesAlternateOnActionTwoAndActionThreeNeverStops(){
+    @Test fun threeSeparateLongPressesEachWakeAndReleaseNeverStops(){
         val voice=VoiceButtonToggle();val commands=mutableListOf<Boolean>()
         repeat(3){
-            assertTrue(voice.button(2){voice.toggle{start->commands+=start;true}})
-            assertEquals(it%2==0,voice.isRequestedActive)
+            assertTrue(voice.button(2){start->voice.request(start){commands+=it;true}})
+            assertTrue(voice.isRequestedActive)
             assertTrue(voice.button(2){fail("duplicate action 2");false})
             assertTrue(voice.button(3){fail("action 3 must not dispatch STOP");false})
-            assertEquals(it%2==0,voice.isRequestedActive)
+            assertTrue(voice.isRequestedActive)
         }
-        assertEquals(listOf(true,false,true),commands)
+        assertEquals(listOf(true,true,true),commands)
         assertTrue(voice.isRequestedActive)
         assertTrue(voice.button(3){fail("duplicate action 3");false})
         assertTrue(voice.isRequestedActive)

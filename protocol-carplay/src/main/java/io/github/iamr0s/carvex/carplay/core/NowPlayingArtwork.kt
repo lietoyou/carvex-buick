@@ -30,8 +30,12 @@ internal class NowPlayingArtwork(
         offer()
     }
     @Synchronized fun replaceItem(bytes:ByteArray?) {
-        update(null)
-        if(bytes!=null)update(bytes)
+        cancel()
+        // A new track gets its own file reference, even when two tracks share a cover.
+        current=bytes?.takeIf{it.size in 1..MAX_BYTES}?:byteArrayOf()
+        attempted=null
+        silent=false
+        offer()
     }
     @Synchronized fun update(bytes:ByteArray?) {
         if(bytes!=null && (bytes.isEmpty()||bytes.size>MAX_BYTES))return
