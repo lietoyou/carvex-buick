@@ -73,7 +73,11 @@ val gitCommitCount = gitOutput("rev-list","--count","HEAD")?.toIntOrNull()
 val releaseVersionCode = (gitCommitCount ?: 1)+20000
 val releaseVersionName = releaseVersionCode.toString()
 val xiaomiVersionName = providers.gradleProperty("xiaomiVersionName").orNull?.also { name ->
-    require(name.matches(Regex("""v[0-9]+(?:\.[0-9]+){1,2}"""))) { "Expected a Xiaomi version name such as v0.9 or v0.9.1" }
+    // 允许一个构建标签后缀（例如 v0.9.52-DS），用来区分本地修复包与上游发布包；
+    // 升级编号仍由 versionCode 决定，后缀不参与比较。
+    require(name.matches(Regex("""v[0-9]+(?:\.[0-9]+){1,2}(?:-[A-Za-z][A-Za-z0-9.]*)?"""))) {
+        "Expected a Xiaomi version name such as v0.9, v0.9.1 or v0.9.1-DS"
+    }
     require(gitCommitCount != null) { "Named builds require git history" }
 } ?: releaseVersionName
 

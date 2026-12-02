@@ -106,7 +106,9 @@ Wrapper。`compileSdk`/`targetSdk` 为 37，`minSdk` 为 29。
 - Debug 与 Release 有意共用同一把签名密钥，以便在同一设备上互相覆盖。没有明确决策
   不得拆开。
 - `versionCode` 与默认 `versionName` 由 `20000 + git 提交数` 派生。小米命名构建可用
-  `-PxiaomiVersionName=v0.9` 设置展示版本，不改变升级编号。不要手改版本常量，
+  `-PxiaomiVersionName=v0.9` 设置展示版本，不改变升级编号；本地修复包加一个标签后缀
+  （如 `-PxiaomiVersionName=v0.9.52-DS`）以区别于上游发布包。后缀只改展示名称，
+  不参与升级比较。不要手改版本常量，
   也不要用没有 git 历史的压缩包构建可分发包。
 - 产物名由 variant 决定：`CarVex_<brand>_<buildType>_<version>.apk`（以及 `.aab`）。
   不要手工改名。

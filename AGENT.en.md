@@ -112,7 +112,9 @@ Rules:
 - Debug and release deliberately share one signing key so they can replace each other on
   a device. Do not split them without an explicit decision.
 - `versionCode` and the default `versionName` are derived: `20000 + git commit count`.
-  Named Xiaomi builds can set `-PxiaomiVersionName=v0.9` without changing the upgrade code. Do not
+  Named Xiaomi builds can set `-PxiaomiVersionName=v0.9` without changing the upgrade code. Local
+  fix builds add a label suffix (for example `-PxiaomiVersionName=v0.9.52-DS`) to distinguish them
+  from upstream releases; the suffix is display-only and never part of the upgrade comparison. Do not
   hand-edit a version constant, and do not build distributable artifacts from an archive
   without git history.
 - Artifact names come from the variant: `CarVex_<brand>_<buildType>_<version>.apk` (and
