@@ -327,7 +327,7 @@ class HostAudioFollowerTest {
         assertEquals(listOf(1),loanRequests)
         assertFalse("attach1" in events)
         // 车机拒绝借出后，宿主继续给音乐样本：按节流重试，而不是永久停在 awaitingOwner。
-        setup={};now+=3_000_000_000L
+        setup={};now+=2_500_000_000L
         follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()
         assertEquals(listOf(1,1),loanRequests)
         assertEquals(1,events.count{it=="attach1"})
@@ -339,7 +339,7 @@ class HostAudioFollowerTest {
         start();state(1,1);handsFree(true);state(1,0)
         follower.receiverMainAudio(true);follower.phoneCall(true);state(1,1)
         handsFree(false);follower.phoneCall(false)
-        repeat(12){now+=1_500_000_000L;follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()}
+        repeat(12){now+=2_500_000_000L;follower.pcm(byteArrayOf(1,0,0,0),1,pcm);yield()}
         assertTrue("retries are capped while the receiver keeps holding",loanRequests.size in 8..10)
         setup={}
         // 用户挂断后自己按下播放：新的 START 重新打开恢复，不因上限永远静音。

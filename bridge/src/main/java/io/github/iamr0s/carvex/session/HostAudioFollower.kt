@@ -32,9 +32,10 @@ internal class HostAudioFollower(
     }
     companion object {
         val musicRoute=CarPlayAudioPlan.MusicChannel.MAIN
-        /** A refused post-call loan is retried on fresh host media, but never faster than this.
-         * Without it every 40 ms PCM block would re-announce changeModes. */
-        private const val RESUME_SPACING_NS=1_500_000_000L
+        /** 参考实现（carptocarl `AUDIO_REBUILD_DELAY_MS`）同样取 2.5 s：车机在为通话释放
+         *  音频输出设备后，立刻重建流会和它抢设备；等它收干净再要，一次就成。
+         *  没有这道间隔，每个 40 ms 的 PCM 块都会重发一次 changeModes。 */
+        private const val RESUME_SPACING_NS=2_500_000_000L
         /** A receiver that keeps re-declaring ownership is not argued with forever. */
         private const val RESUME_ATTEMPTS=10
     }

@@ -29,6 +29,8 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
     private var receiverVersion=0L
     private var pendingVersion:Long?=null
     private var streamEpoch=0L
+    /** The receiver's own take constraint for main audio (100 niceToHave / 500 userInitiated / 1000 never). */
+    private var receiverConstraint=CONSTRAINT_ANYTIME
     @Synchronized fun streamEpoch()=streamEpoch
     @Synchronized fun pendingStillCurrent()=pendingVersion==receiverVersion
 
@@ -64,17 +66,20 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
             log("MainAudio owner=ours; receiver advertises no main audio stream")
         }
     }
-    /** changeModes declared who owns the main audio resource; audioOwner==1 means the phone (us). */
-    @Synchronized fun receiverDeclared(receiverOwns:Boolean){
+    /** changeModes declared who owns the main audio resource; audioOwner==1 means the phone (us).
+     *  [constraint] 是车机这次占用自带的约束（借用时用 unborrowConstraint）。只有它不高于
+     *  userInitiated 时手机才可以声明拿回；倒车提示音这类 never 占用必须等车机自己归还。 */
+    @Synchronized fun receiverDeclared(receiverOwns:Boolean,constraint:Int=CONSTRAINT_ANYTIME){
         receiverVersion++
         borrowed=false
+        receiverConstraint=constraint
         if(receiverOwns && state!=State.THEIRS)streamEpoch++
         val next=if(receiverOwns)State.THEIRS else State.OURS
         announced=!receiverOwns
         if(state!=next){
             // The receiver's declaration is authoritative: a hold of ours it just took over is gone.
             state=next
-            log("MainAudio owner="+next.name.lowercase()+" receiverDeclared="+receiverOwns)
+            log("MainAudio owner="+next.name.lowercase()+" receiverDeclared="+receiverOwns+" constraint="+constraint)
         }
     }
     /** Settle ownership before a main stream is set up: throws instead of opening a second main stream. */
@@ -93,8 +98,13 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
             receiverVersion.also{pendingVersion=it}
         }
         if(reclaim){
-            // 真机上的 iPhone 不会"借"主音频：通话结束后它只是重新声明自己是媒体来源
-            // （与会话开始时同一条快照），由车机决定是否接受。先走这条，才和车机兼容。
+            // 参考实现（mcarplay ModeArbiter）的真车结论：iPhone 建立主音频前会先报
+            // "main audio controller"，车机以 userInitiated 拿走时手机可以声明拿回；
+            // 约束高于 userInitiated（倒车提示音一类）时必须如实让出，等它自己归还。
+            if(synchronized(this){receiverConstraint>PRIORITY_USER_INITIATED}){
+                log("MainAudio post-call reclaim deferred; receiver constraint=$receiverConstraint > userInitiated")
+                throw ReceiverHeld()
+            }
             val accepted=try{announceObserved(true,reclaim=true)}finally{synchronized(this){pendingVersion=null}}
             synchronized(this){
                 if(receiverVersion!=version){
@@ -152,5 +162,10 @@ class MainAudioOwnership(private val log:(String)->Unit,private val announceLoan
     }
     /** Categories 1 and 3 send only while we hold main audio; unknown and receiver-held both withhold. */
     @Synchronized fun allowsMainSend():Boolean=state==State.OURS
+    companion object {
+        /** changeModes 的约束档位：anytime(100) / userInitiated(500) / never(1000)。 */
+        const val CONSTRAINT_ANYTIME=100
+        const val PRIORITY_USER_INITIATED=500
+    }
     @Synchronized fun allowsMainSend(epoch:Long):Boolean=state==State.OURS && epoch==streamEpoch
 }

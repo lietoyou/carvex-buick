@@ -46,6 +46,26 @@ class MainAudioOwnershipTest {
         owner.lastStreamClosed(true)
         assertEquals(MainAudioOwnership.State.THEIRS,owner.state())
     }
+    /** 车机以 never(1000) 之类的约束占用主音频（倒车提示音）时，手机不能声明拿回，只能等归还。 */
+    @Test fun aReceiverConstraintAboveUserInitiatedIsNeverStolen()=runBlocking {
+        val calls=mutableListOf<String>()
+        val owner=MainAudioOwnership({}, {calls+="loan";true}, {calls+="hold";true}, {calls+="reclaim";true})
+        owner.receiverDeclared(true,constraint=1000)
+        try{owner.takeOwn(postCallLoan=true);fail("must keep out")}catch(_:MainAudioOwnership.ReceiverHeld){}
+        assertEquals(emptyList<String>(),calls)
+        assertFalse(owner.allowsMainSend())
+        owner.receiverDeclared(false)
+        assertTrue(owner.allowsMainSend())
+    }
+    /** userInitiated(500) 的占用允许手机拿回；这正是别克日志里车机 take=500 的情形。 */
+    @Test fun userInitiatedReceiverTakeStillAllowsThePostCallReclaim()=runBlocking {
+        val calls=mutableListOf<String>()
+        val owner=MainAudioOwnership({}, {calls+="loan";true}, {calls+="hold";true}, {calls+="reclaim";true})
+        owner.receiverDeclared(true,constraint=500)
+        owner.takeOwn(postCallLoan=true)
+        assertTrue(owner.allowsMainSend())
+        assertEquals(listOf("reclaim"),calls)
+    }
     @Test fun newReceiverTakeInvalidatesInFlightPostCallLoan()=runBlocking {
         lateinit var owner:MainAudioOwnership
         owner=MainAudioOwnership({}, {owner.receiverDeclared(true);true}, {error("unexpected permanent take")},
