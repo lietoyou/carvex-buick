@@ -22,13 +22,20 @@ class IapTrackKeysTest {
     private fun report(value: Int, component: Int = 1) =
         keys.receive(command(0x6802, component, 1 to byteArrayOf(value.toByte())), allowed)
 
-    @Test fun physicalKeysDispatchOncePerPressWithoutChangingOtherMediaActions() {
+    @Test fun physicalPlaybackAndTrackKeysDispatchOncePerPress() {
         start()
         for (value in listOf(1, 2, 16, 0, 4, 4)) report(value)
         start() // Repeated component declaration while held is not another press.
         for (value in listOf(4, 0, 0, 8, 8, 0, 8, 0)) report(value)
-        assertEquals(listOf(0xb5 to true, 0xb5 to false, 0xb6 to true, 0xb6 to false,
+        assertEquals(listOf(0xb0 to true, 0xb0 to false, 0xb1 to true, 0xb1 to false,
+            0xb5 to true, 0xb5 to false, 0xb6 to true, 0xb6 to false,
             0xb6 to true, 0xb6 to false), events)
+    }
+
+    @Test fun stopAndToggleUseTheDeclaredLayoutAndIgnoreHeldReports() {
+        start(layout=descriptor.replace("09 B5 09 B6", "09 B7 09 CD"))
+        for(value in listOf(4,4,0,8,8,0,16,0))report(value)
+        assertEquals(listOf(0xb7 to true,0xb7 to false,0xcd to true,0xcd to false),events)
     }
 
     @Test fun eachComponentUsesItsOwnLayoutAndDropsStateOnStopOrDisconnect() {

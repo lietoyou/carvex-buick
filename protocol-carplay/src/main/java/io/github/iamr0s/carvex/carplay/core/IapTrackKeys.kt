@@ -24,13 +24,12 @@ internal class IapTrackKeys(
                 START -> register(component, fields)
                 REPORT -> {
                     val device = components[component] ?: return
-                    val tracks = device.keys.decode(requireNotNull(fields[1])).filterTo(mutableSetOf()) {
-                        it == NEXT || it == PREVIOUS
-                    }
-                    device.state.dispatch(null, "media", tracks) { prefix, usage, down ->
-                        val accepted = key(prefix, usage, down)
-                        if (down) log("iAP track key component=$component usage=${usage.toString(16)} queued=$accepted")
-                        accepted
+                    val usages = device.keys.decode(requireNotNull(fields[1]))
+                    device.state.dispatch(null, "media", usages) { prefix, usage, down ->
+                        val supported = usage in playbackUsages
+                        val queued = supported && key(prefix, usage, down)
+                        log("iAP media key component=$component usage=${usage.toString(16)} down=$down supported=$supported queued=$queued")
+                        !supported || queued
                     }
                 }
                 STOP -> components.remove(component)
@@ -57,7 +56,6 @@ internal class IapTrackKeys(
         const val START = 0x6800
         const val REPORT = 0x6802
         const val STOP = 0x6803
-        const val NEXT = 0xb5
-        const val PREVIOUS = 0xb6
+        val playbackUsages = setOf(0xb0, 0xb1, 0xb5, 0xb6, 0xb7, 0xcd)
     }
 }
