@@ -21,12 +21,20 @@ internal data class PlayerSong<S>(val owner:String,val title:String,val artist:S
     }
 }
 
+// The same QQ Music JPEG preceded six different covers in session 7a09eefa.
+internal fun qqTransitionCover(owner:String, jpeg:ByteArray):Boolean {
+    if(owner!="com.tencent.qqmusic" || jpeg.size!=3073)return false
+    val prefix=ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(jpeg)).long ushr 16
+    return prefix==0x5ff1eaed84f1L
+}
+
 /** Each mode has exactly one text source. Only the player may supply image bytes. */
 internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val encode:(S)->ByteArray?,
     private val text:(Track,MusicFrameTrace)->Unit,private val image:(ByteArray)->Unit,
     private val newItem:(Track,ByteArray?,MusicFrameTrace)->Unit,private val log:(String)->Unit,
     private val firstFrameBudgetMs:Long=250,
     private val playerGapMs:Long=1200,
+    private val transitionCover:(String,ByteArray)->Boolean=::qqTransitionCover,
     private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime):AutoCloseable {
     private var closed=false
     private var track=Track()
@@ -244,9 +252,15 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         val epoch=gapEpoch
         decoded=scope.launch(Dispatchers.IO){
             val bytes=runCatching{encode(src)}.getOrNull()
+            val transition=bytes!=null && transitionCover(candidate.owner,bytes)
             synchronized(this@MusicCard){
                 if(closed || generation!=item || epoch!=gapEpoch || selected!==candidate)return@synchronized
                 if(bytes==null){log("Artwork item=$item player=${candidate.owner} unreadable");return@synchronized}
+                if(transition){
+                    log("Artwork item=$item player=${candidate.owner} transition-cover action=${if(first!=null)"first-blank" else "keep-current"}")
+                    if(first!=null)release()
+                    return@synchronized
+                }
                 if(jpeg?.contentEquals(bytes)==true)return@synchronized
                 jpeg=bytes
                 log("Artwork item=$item player=${candidate.owner} readyMs=${elapsed()} bytes=${bytes.size}")

@@ -40,6 +40,33 @@ class PlayerCardSourceTest {
     private val paused=PlayerClock(PlaybackStatus.PAUSED,0,1000,0f)
     private fun song(name:String="A",art:Int?=1,line:String?=null,session:Long=1)=
         PlayerReport(session,PlayerSong("music",name,"Singer",120000,"Album",name,art),paused,line)
+    @Test fun transitionCoverClearsOnSkipButNeverOverwritesArtworkWithinTheSong(){
+        val events=LinkedBlockingQueue<String>()
+        val kept=CountDownLatch(1)
+        val card=MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {_,_->},{events.add("art:${it.single()}")},
+            {t,b,_->events.add("${t.title}:${b?.single()}")},
+            {if("action=keep-current" in it)kept.countDown()},
+            firstFrameBudgetMs=10000,transitionCover={_,b->b.single()==0.toByte()},playerTime={1000})
+        card.use{
+            card.setMode(MusicCardMode.PLAYER)
+            card.sessions(listOf(song("A",1)))
+            assertEquals("A:1",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",0)))
+            assertEquals("B:null",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",2)))
+            assertEquals("art:2",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",0)))
+            assertTrue(kept.await(2,TimeUnit.SECONDS))
+            card.replay()
+            assertEquals("B:2",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("C",2)))
+            assertEquals("C:2",events.poll(2,TimeUnit.SECONDS))
+        }
+    }
+    @Test fun unrelatedQqImageOfTheSameSizeIsKept(){
+        assertFalse(qqTransitionCover("com.tencent.qqmusic",ByteArray(3073)))
+    }
     private class Card(gapMs:Long=1200,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t,_->t.title?.let{events.add("text:$it")}},
