@@ -40,6 +40,17 @@ class MusicCardTest {
             assertEquals(a,f.items.remove().persistentId)
         }
     }
+    /** A track we already encoded must come back from the cache, not from another decode. */
+    @Test fun aKnownTrackReusesItsEncodedCoverWithoutDecodingAgain(){
+        var encodes=0
+        Fixture(2000){n->encodes++;byteArrayOf(n.toByte())}.use{f->
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
+            f.card.players(listOf(f.player("B",2)));f.frame("B");f.next("item:B:null");f.next("art:2")
+            val decoded=encodes
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:null");f.next("art:1")
+            assertEquals("a known track must not be decoded twice",decoded,encodes)
+        }
+    }
     @Test fun timedOutFrameGetsBlankThenPlayerAloneSuppliesTheImage(){
         Fixture(20).use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("B",2000);f.next("item:B:null")

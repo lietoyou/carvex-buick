@@ -59,8 +59,13 @@ class PlayerArtworkListener : NotificationListenerService() {
                     val before=songs[c.sessionToken]?.song
                     val song=report?.song
                     if(report==null)songs.remove(c.sessionToken) else songs[c.sessionToken]=report
-                    if(song!=null && (before?.title!=song.title || (before.cover==null)!=(song.cover==null))){
-                        log("Artwork metadata player=${song.owner} bitmap=${song.cover?.bitmap!=null} uri=${song.cover?.uri?.scheme?:"absent"}")
+                    if(song!=null && (before?.title!=song.title || before.cover?.generation!=song.cover?.generation ||
+                            (before.cover==null)!=(song.cover==null))){
+                        // Which field supplied the cover decides how stale it can be: tagged art is
+                        // published with the item, an icon fallback usually trails it.
+                        log("Artwork metadata player=${song.owner} source=${song.cover?.source?:"none"} "+
+                            "bitmap=${song.cover?.bitmap!=null} generation=${song.cover?.generation?:0} "+
+                            "uri=${song.cover?.uri?.scheme?:"absent"} size=${song.cover?.bitmap?.let{"${it.width}x${it.height}"}?:"-"}")
                     }
                 }
                 fun snapshotPlayer(c:MediaController){
@@ -148,18 +153,29 @@ class PlayerArtworkListener : NotificationListenerService() {
             val artist=text("ucar.media.metadata.UCAR_ARTIST",MediaMetadata.METADATA_KEY_ARTIST,MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
             val title=playerTrackTitle(text("ucar.media.metadata.UCAR_TITLE"),text(MediaMetadata.METADATA_KEY_TITLE),
                 text(MediaMetadata.METADATA_KEY_DISPLAY_TITLE),!artist.isNullOrBlank())?:return null
-            val taggedBitmap=sequenceOf(MediaMetadata.METADATA_KEY_ART,MediaMetadata.METADATA_KEY_ALBUM_ART)
-                .mapNotNull{m.getBitmap(it)}.firstOrNull{!it.isRecycled}
-            val taggedUri=text(MediaMetadata.METADATA_KEY_ART_URI,MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
-            val raw=taggedUri ?: if(taggedBitmap==null) m.description.iconUri?.toString()
+            val taggedArt=listOf("art" to MediaMetadata.METADATA_KEY_ART,"album_art" to MediaMetadata.METADATA_KEY_ALBUM_ART)
+                .firstNotNullOfOrNull{(name,key)->m.getBitmap(key)?.takeIf{!it.isRecycled}?.let{name to it}}
+            val taggedArtUri=listOf("art_uri" to MediaMetadata.METADATA_KEY_ART_URI,"album_art_uri" to MediaMetadata.METADATA_KEY_ALBUM_ART_URI)
+                .firstNotNullOfOrNull{(name,key)->text(key)?.let{name to it}}
+            val taggedBitmap=taggedArt?.second
+            val taggedUri=taggedArtUri?.second
+            val iconRaw=if(taggedBitmap==null && taggedUri==null) m.description.iconUri?.toString()
                 ?: (if(owner=="com.ximalaya.ting.android") text("hicar.media.metadata.ICON_URL") else null) else null
+            val raw=taggedUri ?: iconRaw
             val uri=raw?.takeIf{it.length in 1..4096}?.let{
                 val u=Uri.parse(it)
                 if(u.scheme=="content"&&!u.authority.isNullOrBlank()&&u.userInfo==null)u
                 else PlayerCover.secureCoverAddress(it)?.let{safe->Uri.parse(safe.toString())}
             }
-            val bitmap=taggedBitmap ?: if(taggedUri==null || uri==null)m.description.iconBitmap?.takeUnless{it.isRecycled} else null
-            val cover=if(uri!=null||bitmap!=null)PlayerCover(bitmap,bitmap?.generationId?:0,uri,owner) else null
+            val iconBitmap=if(taggedBitmap==null && (taggedUri==null || uri==null))
+                m.description.iconBitmap?.takeUnless{it.isRecycled} else null
+            val bitmap=taggedBitmap ?: iconBitmap
+            val source=taggedArt?.first ?: taggedArtUri?.first ?: when{
+                bitmap==null -> "none"
+                iconRaw!=null || uri!=null -> "icon_uri"
+                else -> "icon"
+            }
+            val cover=if(uri!=null||bitmap!=null)PlayerCover(bitmap,bitmap?.generationId?:0,uri,owner,source) else null
             val song=PlayerSong(owner,title,artist,m.getLong(MediaMetadata.METADATA_KEY_DURATION).takeIf{it in 1..0xffffffffL},
                 text(MediaMetadata.METADATA_KEY_ALBUM),text(MediaMetadata.METADATA_KEY_MEDIA_ID),cover)
             val lyrics=m.getString("ucar.media.metadata.LYRICS_WHOLE")?.takeIf{it.isNotBlank() && it.length<=131072}

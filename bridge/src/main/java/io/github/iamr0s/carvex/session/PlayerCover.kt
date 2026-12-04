@@ -13,7 +13,9 @@ import java.io.InputStream
 import java.net.URI
 import javax.net.ssl.HttpsURLConnection
 
-internal data class PlayerCover(val bitmap:Bitmap?,val generation:Int,val uri:Uri?,val owner:String) {
+internal data class PlayerCover(val bitmap:Bitmap?,val generation:Int,val uri:Uri?,val owner:String,
+    /** Which metadata field produced this cover: art / album_art / art_uri / album_art_uri / icon. */
+    val source:String="art") {
     private fun encodeBitmap(src:Bitmap):ByteArray? {
         if(src.isRecycled||!validSize(src.width,src.height))return null
         val scale=minOf(1.0,320.0/maxOf(src.width,src.height))
