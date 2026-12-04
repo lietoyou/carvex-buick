@@ -11,12 +11,14 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 class MusicCardTest {
-    private class Fixture(wait:Long=2000,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
+    private class Fixture(wait:Long=2000,switch:Long=wait,transition:(String,ByteArray)->Boolean={_,_->false},
+                          encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
         val items=LinkedBlockingQueue<Track>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,
             {t,_->events.add("text:${t.title}")},{events.add("art:${it.single()}")},
-            {t,b,_->items.add(t);events.add("item:${t.title}:${b?.single()}")},{},wait)
+            {t,b,_->items.add(t);events.add("item:${t.title}:${b?.single()}")},{},
+            firstFrameBudgetMs=wait,transitionCover=transition,switchWaitMs=switch)
         fun player(title:String,art:Int?,ms:Long=1000,owner:String="music")=
             PlayerSong(owner,title,"artist",ms,"album",title,art)
         fun frame(title:String,ms:Long=1000,artist:String="artist")=
@@ -27,7 +29,9 @@ class MusicCardTest {
     @Test fun sameAlbumArtIsPairedOnEachSkipEvenWhenDurationAndArtistAreIdentical(){
         Fixture().use{f->
             f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
-            f.card.players(listOf(f.player("B",7)));f.frame("B");f.next("item:B:null");f.next("art:7")
+            // A switch waits for the new item's own cover, so title and image ship together even
+            // when the two tracks share the same album art.
+            f.card.players(listOf(f.player("B",7)));f.frame("B");f.next("item:B:7")
             val a=requireNotNull(f.items.remove().persistentId)
             val b=requireNotNull(f.items.remove().persistentId)
             assertNotEquals(a,b)
@@ -36,7 +40,7 @@ class MusicCardTest {
             assertTrue(f.events.isEmpty())
             f.card.replay();f.next("item:line two:7")
             assertEquals(b,f.items.remove().persistentId)
-            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:null");f.next("art:7")
+            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
             assertEquals(a,f.items.remove().persistentId)
         }
     }
@@ -54,8 +58,8 @@ class MusicCardTest {
     @Test fun distinctTitleBeforePlayerConfirmationMovesToNewItemInsteadOfStayingOnA(){
         Fixture().use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
-            f.frame("B");assertEquals("item:B:null",f.events.poll())
-            f.card.players(listOf(f.player("B",2)));f.next("art:2")
+            f.frame("B");assertTrue("a switch holds the card until its own cover arrives",f.events.isEmpty())
+            f.card.players(listOf(f.player("B",2)));f.next("item:B:2")
             f.card.players(listOf(f.player("B",3)));f.next("art:3")
         }
     }
@@ -82,7 +86,21 @@ class MusicCardTest {
             f.card.players(listOf(f.player("B",2)));f.next("art:2")
         }
     }
-    @Test fun lateDecodeCannotPatchNextSongAndLyricsDoNotWaitForArt(){
+    @Test fun aSwitchWithoutAnyCoverPublishesBlankOnlyWhenTheWaitExpires(){
+        Fixture(2000,60).use{f->
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
+            f.frame("B",2000);assertTrue("the card must not open the new item empty",f.events.isEmpty())
+            f.next("item:B:null")
+        }
+    }
+    @Test fun theTransitionCoverDoesNotCountAsTheRealCover(){
+        Fixture(2000,60,{_,_->true}).use{f->
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:null")
+            f.card.players(listOf(f.player("B",2)));f.frame("B",2000)
+            f.next("item:B:null");assertTrue(f.events.isEmpty())
+        }
+    }
+    @Test fun lateDecodeCannotPatchNextSongAndLyricsFollowTheFirstFrame(){
         val decoding=CountDownLatch(1);val release=CountDownLatch(1)
         Fixture(2000){n->
             if(n==1){decoding.countDown();release.await(3,TimeUnit.SECONDS)}
@@ -90,9 +108,12 @@ class MusicCardTest {
         }.use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("A")
             assertTrue(decoding.await(2,TimeUnit.SECONDS))
+            // The new title and its lyric lines are held with the card: the first frame carries the
+            // image, then the newest line follows. A stale decode for A can never patch B.
             f.frame("B",2000);f.frame("line one",2000,"B-artist");f.frame("line two",2000,"B-artist")
+            assertTrue(f.events.isEmpty())
             f.card.players(listOf(f.player("B",2,2000)))
-            f.next("item:B:null");f.next("text:line one");f.next("text:line two");f.next("art:2")
+            f.next("item:B:2");f.next("text:line two")
             release.countDown();f.card.replay();f.next("item:line two:2");assertTrue(f.events.isEmpty())
         }
     }

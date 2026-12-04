@@ -252,7 +252,7 @@ class SessionController(
             {track,bytes,trace->if(!ended.get()){
                 val air=musicAir.get()
                 if(air!=null)air.nowPlayingItem(track,bytes,trace) else BridgeStore.log(id,"MusicTrace item=${trace.item} action=${trace.action} skipped=no-air-session")
-            }},{BridgeStore.log(id,it)})) else null
+            }},{BridgeStore.log(id,it)},switchWaitMs=1_200)) else null
         if(card!=null){
             observeMusicMode?.let{r.own(it(card::setMode))}
             CoroutineScope(attemptJob+Dispatchers.Main.immediate).launch{
