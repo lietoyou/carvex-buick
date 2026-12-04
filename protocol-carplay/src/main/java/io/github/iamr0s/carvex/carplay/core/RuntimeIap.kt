@@ -42,6 +42,11 @@ internal class BoundedByteInput(private val capacity:Int=128*1024):InputStream()
 enum class RuntimeIapState { WAITING_DATA,SYNCHRONIZING,LINK_READY,AUTHENTICATING,CONTROL_READY,DEGRADED,CLOSED }
 
 /** Link synchronization proves transport only; no Bluetooth handoff or business readiness claim. */
+/** A new item that has no cover of its own must not announce an empty file: the item frame then
+ *  carries no artwork attribute, so the receiver keeps the image it already shows and swaps it when
+ *  the real cover arrives. Only an explicit clear (empty track) drops the image. */
+internal fun announceArtworkForItem(bytes:ByteArray?,title:String?):Boolean=bytes!=null||title.isNullOrEmpty()
+
 class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)->Unit,
     private val stateChanged:(RuntimeIapState)->Unit,
     private val message:(IapCommand)->Unit={log("Unsupported runtime iAP command "+it.id.toString(16))},
@@ -95,7 +100,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.update(bytes)
     }
     internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
-        nowPlaying.replaceItem(track,trace){artwork.replaceItem(bytes)}
+        nowPlaying.replaceItem(track,trace){
+            if(announceArtworkForItem(bytes,track.title))artwork.replaceItem(bytes)
+        }
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =

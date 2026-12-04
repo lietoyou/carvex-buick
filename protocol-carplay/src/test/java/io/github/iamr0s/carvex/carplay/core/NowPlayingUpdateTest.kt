@@ -44,6 +44,14 @@ class NowPlayingUpdateTest {
         p.replaceItem(NowPlayingUpdate.Track(title="C")){}
         assertEquals(listOf(1),IapWire.parseFieldList(sent.single().single().second).ordered.map{it.first})
     }
+    /** 未拿到封面的新曲目不能宣告空文件：曲目帧不带 artwork 属性，车机保留旧图，真图到了再换。 */
+    @Test fun anItemWithoutItsOwnCoverKeepsTheReceiversCurrentImage(){
+        assertFalse(announceArtworkForItem(null,"B"))
+        assertFalse(announceArtworkForItem(null,"A - Singer"))
+        assertTrue(announceArtworkForItem(byteArrayOf(1),"B"))
+        assertTrue(announceArtworkForItem(null,""))
+        assertTrue(announceArtworkForItem(byteArrayOf(),null))
+    }
     @Test fun onlyArtworkOffersCarryFileIdsAcrossTextUpdatesAndTrackChanges(){
         val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
         val p=NowPlayingPublisher{sent.add(it);true}
