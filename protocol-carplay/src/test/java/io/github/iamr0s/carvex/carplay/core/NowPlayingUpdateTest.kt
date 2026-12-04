@@ -44,7 +44,7 @@ class NowPlayingUpdateTest {
         p.replaceItem(NowPlayingUpdate.Track(title="C")){}
         assertEquals(listOf(1),IapWire.parseFieldList(sent.single().single().second).ordered.map{it.first})
     }
-    @Test fun coverIsBoundToTheCurrentItemAndNeverLeakedAfterClearOrUnsubscribe(){
+    @Test fun onlyArtworkOffersCarryFileIdsAcrossTextUpdatesAndTrackChanges(){
         val sent=mutableListOf<List<Pair<Int,ByteArray>>>()
         val p=NowPlayingPublisher{sent.add(it);true}
         fun item()=IapWire.parseFieldList(sent.last().single{it.first==0}.second)
@@ -52,9 +52,12 @@ class NowPlayingUpdateTest {
         p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf(),26 to byteArrayOf())))))
         p.update(NowPlayingUpdate.Track(title="A"),true);assertTrue(p.announceArtwork(128))
         assertArrayEquals(IapWire.cstring("A"),item()[1]);assertArrayEquals(byteArrayOf(128.toByte()),item()[26])
-        p.update(NowPlayingUpdate.Track(title="A"));assertNotNull(item()[26])
+        p.update(NowPlayingUpdate.Track(title="lyric A"));assertNull(item()[26])
         p.update(NowPlayingUpdate.Track(title="B"),true);assertNull(item()[26])
         assertTrue(p.announceArtwork(129));assertArrayEquals(IapWire.cstring("B"),item()[1])
+        assertArrayEquals(byteArrayOf(129.toByte()),item()[26])
+        p.update(NowPlayingUpdate.Track(title="lyric B"));assertNull(item()[26])
+        assertTrue(p.announceArtwork(130));assertArrayEquals(byteArrayOf(130.toByte()),item()[26])
         p.command(0x5002,IapFields(emptyList()));assertFalse(p.announceArtwork(130))
         p.command(0x5000,IapFields(listOf(0 to IapWire.fields(listOf(1 to byteArrayOf())))))
         assertNull(item()[26]);assertFalse(p.announceArtwork(130))

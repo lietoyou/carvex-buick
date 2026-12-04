@@ -253,8 +253,9 @@ class NowPlayingPublisher internal constructor(private val log:(String)->Unit,
             log("MusicTrace ${trace.label()} skipped=${if(!ready)"link-not-ready" else "no-subscription"}")
             return false
         }
-        val hasItem=NowPlayingUpdate.fields(track,selected).any{it.first==0}
-        val fields=NowPlayingUpdate.fields(track,selected,artworkId.takeIf{hasItem})
+        // announceArtwork publishes the file ID once per transfer. Text deltas can
+        // arrive both while that transfer is in flight and after the peer closed it.
+        val fields=NowPlayingUpdate.fields(track,selected)
         if(fields.isEmpty()){log("MusicTrace ${trace.label()} skipped=no-selected-fields");return false}
         return emit(trace,fields)
     }

@@ -58,7 +58,7 @@ enum class Appearance { SYSTEM,LIGHT,DARK }
 const val DEFAULT_COLOR_VIOLET=0xFF7A4FCF.toInt()
 
 data class Options(val appearance:Appearance=Appearance.SYSTEM,val color:Int=DEFAULT_COLOR_VIOLET,val target:String="",
-                   val phoneMac:String="",val listen:Boolean=false,val retryIntervalSeconds:Int=2,val dpi:Int=160,
+                   val phoneMac:String="",val listen:Boolean=false,val retryIntervalSeconds:Int=2,val dpi:Int=DEFAULT_REPORTED_DPI,
                    val experiment:Boolean=false,val deviceName:String="",val bindNetwork:Boolean=true,val frontSurface:Boolean=false,
                    /** 「主动连接」：本端主动发起（关掉 = 只做被连接方，等价于原来的 listen=true）。
                     *  默认开：绝大多数用户是从本应用点一台车机去连，而不是等车机来找。 */
@@ -75,6 +75,8 @@ data class Options(val appearance:Appearance=Appearance.SYSTEM,val color:Int=DEF
      */
     val carPlayName:String get()=deviceName.trim().ifBlank{resolvedDeviceName.ifBlank{DEVICE_NAME_DEFAULT}}
     companion object {
+        const val DEFAULT_REPORTED_DPI = 160
+        val REPORTED_DPI_RANGE = 120..960
         const val DEVICE_NAME_DEFAULT="CarVeX"
         const val DEVICE_NAME_MAX=32
         /**
@@ -202,7 +204,7 @@ object BridgeStore {
     }
     @Synchronized fun configure(o:Options){
         // 重连间隔的区间收在 Options 里，避免这里和界面各写一份、改一处忘一处。
-        require(o.dpi in 120..320 && o.retryIntervalSeconds in Options.RETRY_INTERVAL_RANGE)
+        require(o.dpi in Options.REPORTED_DPI_RANGE && o.retryIntervalSeconds in Options.RETRY_INTERVAL_RANGE)
         // The receiver, Bonjour and iAP2 all reject oversized or control-character names.
         val name=o.deviceName.trim()
         require(name.length<=Options.DEVICE_NAME_MAX&&name.none{it.isISOControl()}){"${"设备名称最多 "}${Options.DEVICE_NAME_MAX}${" 个字符，且不能包含控制字符"}"}

@@ -27,7 +27,7 @@ class MusicCardTest {
     @Test fun sameAlbumArtIsPairedOnEachSkipEvenWhenDurationAndArtistAreIdentical(){
         Fixture().use{f->
             f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
-            f.card.players(listOf(f.player("B",7)));f.frame("B");f.next("item:B:7")
+            f.card.players(listOf(f.player("B",7)));f.frame("B");f.next("item:B:null");f.next("art:7")
             val a=requireNotNull(f.items.remove().persistentId)
             val b=requireNotNull(f.items.remove().persistentId)
             assertNotEquals(a,b)
@@ -36,7 +36,7 @@ class MusicCardTest {
             assertTrue(f.events.isEmpty())
             f.card.replay();f.next("item:line two:7")
             assertEquals(b,f.items.remove().persistentId)
-            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
+            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:null");f.next("art:7")
             assertEquals(a,f.items.remove().persistentId)
         }
     }
@@ -54,8 +54,9 @@ class MusicCardTest {
     @Test fun distinctTitleBeforePlayerConfirmationMovesToNewItemInsteadOfStayingOnA(){
         Fixture().use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
-            f.frame("B");assertTrue(f.events.isEmpty())
-            f.card.players(listOf(f.player("B",2)));f.next("item:B:2")
+            f.frame("B");assertEquals("item:B:null",f.events.poll())
+            f.card.players(listOf(f.player("B",2)));f.next("art:2")
+            f.card.players(listOf(f.player("B",3)));f.next("art:3")
         }
     }
     @Test fun disabledAccessDoesNotHoldTextOrRestoreCarWithArt(){
@@ -81,7 +82,7 @@ class MusicCardTest {
             f.card.players(listOf(f.player("B",2)));f.next("art:2")
         }
     }
-    @Test fun lateDecodeCannotPatchNextSongAndInterveningLyricsAreCoalesced(){
+    @Test fun lateDecodeCannotPatchNextSongAndLyricsDoNotWaitForArt(){
         val decoding=CountDownLatch(1);val release=CountDownLatch(1)
         Fixture(2000){n->
             if(n==1){decoding.countDown();release.await(3,TimeUnit.SECONDS)}
@@ -91,8 +92,18 @@ class MusicCardTest {
             assertTrue(decoding.await(2,TimeUnit.SECONDS))
             f.frame("B",2000);f.frame("line one",2000,"B-artist");f.frame("line two",2000,"B-artist")
             f.card.players(listOf(f.player("B",2,2000)))
-            f.next("item:B:2");f.next("text:line two")
+            f.next("item:B:null");f.next("text:line one");f.next("text:line two");f.next("art:2")
             release.countDown();f.card.replay();f.next("item:line two:2");assertTrue(f.events.isEmpty())
+        }
+    }
+    @Test fun newDurationBeforeTitleWaitsForTheTitledClearEvenWithPlayerCoverReady(){
+        Fixture().use{f->
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
+            f.card.update(Track(durationMs=2000))
+            f.card.players(listOf(f.player("B",2,2000)))
+            f.card.replay();assertTrue(f.events.isEmpty())
+            f.frame("B",2000);f.next("item:B:null");f.next("art:2")
+            assertTrue(f.events.isEmpty())
         }
     }
     @Test fun aLateAlbumOrArtistInTheDurationTransitionIsNotAnotherTrackChange(){

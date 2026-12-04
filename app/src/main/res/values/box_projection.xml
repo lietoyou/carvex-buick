@@ -2,6 +2,8 @@
     <string name="video_size_title">Video size</string>
     <string name="box_base_size">Output canvas size</string>
     <string name="box_content_size">CarWith canvas size</string>
+    <string name="box_reported_dpi">DPI reported to CarWith</string>
+    <string name="box_invalid_dpi">Enter a DPI from %1$d to %2$d.</string>
     <string name="box_position">CarWith lower-left position</string>
     <string name="box_width">Width (px)</string><string name="box_height">Height (px)</string>
     <string name="box_x">X right (px)</string><string name="box_y">Y up (px)</string>
@@ -41,7 +43,7 @@
     <string name="paper_exported">Saved to Pictures/BOXOFF/%1$s. Select it in CarWith.</string>
     <string name="paper_export_fail">Export failed. Check storage space and canvas size.</string>
     <string name="box_invalid">Enter both dimensions (128 to 8192). Canvas dimensions must be even and the CarWith window must fit.</string>
-    <string name="box_reset">Reset to receiver size</string>
+    <string name="box_reset">Reset to defaults</string>
     <string name="box_wallpaper">Selected image</string>
     <string name="box_wallpaper_failed">Could not read or keep this image. Your previous wallpaper is unchanged.</string>
     <string name="box_phone_mic">Use phone microphone</string>

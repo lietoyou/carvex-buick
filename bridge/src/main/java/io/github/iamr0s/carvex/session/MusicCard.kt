@@ -21,12 +21,20 @@ internal data class PlayerSong<S>(val owner:String,val title:String,val artist:S
     }
 }
 
+// The same QQ Music JPEG preceded six different covers in session 7a09eefa.
+internal fun qqTransitionCover(owner:String, jpeg:ByteArray):Boolean {
+    if(owner!="com.tencent.qqmusic" || jpeg.size!=3073)return false
+    val prefix=ByteBuffer.wrap(MessageDigest.getInstance("SHA-256").digest(jpeg)).long ushr 16
+    return prefix==0x5ff1eaed84f1L
+}
+
 /** Each mode has exactly one text source. Only the player may supply image bytes. */
 internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val encode:(S)->ByteArray?,
     private val text:(Track,MusicFrameTrace)->Unit,private val image:(ByteArray)->Unit,
     private val newItem:(Track,ByteArray?,MusicFrameTrace)->Unit,private val log:(String)->Unit,
     private val firstFrameBudgetMs:Long=250,
     private val playerGapMs:Long=1200,
+    private val transitionCover:(String,ByteArray)->Boolean=::qqTransitionCover,
     private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime):AutoCloseable {
     private var closed=false
     private var track=Track()
@@ -190,8 +198,7 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
     }
     private fun elapsed()=(System.nanoTime()-since)/1_000_000
-    private fun persistentId(original:Track):Long {
-        val song=selected
+    private fun persistentId(original:Track,song:PlayerSong<S>?):Long {
         val key=if(song!=null && !song.mediaId.isNullOrBlank())
             listOf("player",song.owner,song.mediaId,song.title)
         else listOf("metadata",song?.owner?:original.appName,song?.title?:original.title,
@@ -204,10 +211,11 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
         return ByteBuffer.wrap(digest.digest()).long.let{if(it==0L)1L else it}
     }
-    private fun release(){
+    private fun release(song:PlayerSong<S>?=selected){
         val original=first?:return
+        if(original.title.isNullOrBlank())return
         first=null;timer?.cancel();timer=null
-        val id=persistentId(original)
+        val id=persistentId(original,song)
         track=track.copy(persistentId=id)
         val titleState=when{original.title.isNullOrBlank()->"empty";placeholderTitle(original.title)->"placeholder";else->"present"}
         log("Artwork item=$item firstMs=${elapsed()} source=${if(jpeg==null)"blank" else "player"} titleState=$titleState persistentId=${id.toULong().toString(16)}")
@@ -229,13 +237,16 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
             it.title.equals(line,true) && it.matches(line,t.artist,t.durationMs,t.album)
         }
     }
-    private fun choose(){
-        if(first==null && track.title.isNullOrBlank())return
+    private fun matchingPlayer():PlayerSong<S>? {
         val matches=if(mode==MusicCardMode.PLAYER)players.orEmpty() else players.orEmpty().filter{song->
             song.matches(hostTitle?:identityTitle,track.artist,track.durationMs,track.album) ||
                 song.matches(track.title,track.artist,track.durationMs,track.album)
         }
-        val candidate=matches.singleOrNull()
+        return matches.singleOrNull()
+    }
+    private fun choose(){
+        if(track.title.isNullOrBlank())return
+        val candidate=matchingPlayer()
         if(candidate!=null)observedTitle=candidate.title
         if(candidate==selected)return
         decoded?.cancel();selected=candidate
@@ -244,9 +255,15 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         val epoch=gapEpoch
         decoded=scope.launch(Dispatchers.IO){
             val bytes=runCatching{encode(src)}.getOrNull()
+            val transition=bytes!=null && transitionCover(candidate.owner,bytes)
             synchronized(this@MusicCard){
                 if(closed || generation!=item || epoch!=gapEpoch || selected!==candidate)return@synchronized
                 if(bytes==null){log("Artwork item=$item player=${candidate.owner} unreadable");return@synchronized}
+                if(transition){
+                    log("Artwork item=$item player=${candidate.owner} transition-cover action=${if(first!=null)"first-blank" else "keep-current"}")
+                    if(first!=null)release()
+                    return@synchronized
+                }
                 if(jpeg?.contentEquals(bytes)==true)return@synchronized
                 jpeg=bytes
                 log("Artwork item=$item player=${candidate.owner} readyMs=${elapsed()} bytes=${bytes.size}")
@@ -255,10 +272,12 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
     }
     private fun begin(t:Track,reason:String){
+        val switching=identityTitle!=null || first!=null
         resetArtwork();item++;since=System.nanoTime();first=t;identityTitle=t.title
         val keyAge=lastVehicleKeyNs?.let{(since-it)/1_000_000}
         log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"} mode=$mode lastVehicleKey=${lastVehicleKeyNs?.let{vehicleKey.toString(16)}?:"none"} keyAgeMs=${keyAge?:"-"}")
-        if(players!=null)armFirstFrame()
+        // A skip replaces the old item's cover before any decode for the new item.
+        if(switching)release(matchingPlayer()) else if(players!=null)armFirstFrame()
     }
     private fun armFirstFrame(){
         val generation=item
@@ -327,7 +346,12 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
             elapsedMs=outgoing.elapsedMs?:track.elapsedMs,appName=outgoing.appName?:track.appName,
             queueIndex=outgoing.queueIndex?:track.queueIndex,queueCount=outgoing.queueCount?:track.queueCount)
         if(start)begin(track,reason?:"initial")
-        if(first==null && !start && outgoing!=Track())submitText(outgoing,if(presentation)"host-presentation" else "host-update")
+        else if(first!=null && first?.title.isNullOrBlank() && !track.title.isNullOrBlank()){
+            // CarWith can report the new duration before it supplies the new title.
+            first=track
+            identityTitle=track.title
+            release(matchingPlayer())
+        }else if(first==null && outgoing!=Track())submitText(outgoing,if(presentation)"host-presentation" else "host-update")
         choose()
         if(players==null)release()
     }

@@ -19,17 +19,17 @@ class PlayerCardSourceTest {
             {},{_,_,tag->tags.add(tag)},logs::add,20,100){1000}
         card.use{
             card.setMode(MusicCardMode.PLAYER)
-            fun play(name:String):Long? {
+            fun play(name:String,lyricAction:String="display-update"):Long? {
                 card.sessions(listOf(song(name,art=null,line="private line")))
                 val first=requireNotNull(tags.poll(2,TimeUnit.SECONDS))
                 val lyric=requireNotNull(tags.poll(2,TimeUnit.SECONDS))
                 assertEquals("first",first.action);assertEquals("song",first.titleRole)
-                assertEquals("immediate-after-first",lyric.action);assertEquals("lyric",lyric.titleRole)
+                assertEquals(lyricAction,lyric.action);assertEquals("lyric",lyric.titleRole)
                 assertEquals(first.item,lyric.item)
                 assertNotEquals(first.titleRef,lyric.titleRef)
                 return first.titleRef
             }
-            val a=play("private A");val b=play("private B")
+            val a=play("private A","immediate-after-first");val b=play("private B")
             assertNotNull(a);assertNotEquals(a,b)
             assertTrue(logs.last{"reason=player-session" in it}.contains("lastVehicleKey=none"))
             card.trackKey(0xb5);assertEquals(a,play("private A"))
@@ -40,6 +40,34 @@ class PlayerCardSourceTest {
     private val paused=PlayerClock(PlaybackStatus.PAUSED,0,1000,0f)
     private fun song(name:String="A",art:Int?=1,line:String?=null,session:Long=1)=
         PlayerReport(session,PlayerSong("music",name,"Singer",120000,"Album",name,art),paused,line)
+    @Test fun transitionCoverClearsOnSkipButNeverOverwritesArtworkWithinTheSong(){
+        val events=LinkedBlockingQueue<String>()
+        val kept=CountDownLatch(1)
+        val card=MusicCard<Int>(CoroutineScope(Dispatchers.IO),{byteArrayOf(it.toByte())},
+            {_,_->},{events.add("art:${it.single()}")},
+            {t,b,_->events.add("${t.title}:${b?.single()}")},
+            {if("action=keep-current" in it)kept.countDown()},
+            firstFrameBudgetMs=10000,transitionCover={_,b->b.single()==0.toByte()},playerTime={1000})
+        card.use{
+            card.setMode(MusicCardMode.PLAYER)
+            card.sessions(listOf(song("A",1)))
+            assertEquals("A:1",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",0)))
+            assertEquals("B:null",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",2)))
+            assertEquals("art:2",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("B",0)))
+            assertTrue(kept.await(2,TimeUnit.SECONDS))
+            card.replay()
+            assertEquals("B:2",events.poll(2,TimeUnit.SECONDS))
+            card.sessions(listOf(song("C",2)))
+            assertEquals("C:null",events.poll(2,TimeUnit.SECONDS))
+            assertEquals("art:2",events.poll(2,TimeUnit.SECONDS))
+        }
+    }
+    @Test fun unrelatedQqImageOfTheSameSizeIsKept(){
+        assertFalse(qqTransitionCover("com.tencent.qqmusic",ByteArray(3073)))
+    }
     private class Card(gapMs:Long=1200,encode:(Int)->ByteArray?={byteArrayOf(it.toByte())}):AutoCloseable {
         val events=LinkedBlockingQueue<String>()
         val card=MusicCard(CoroutineScope(Dispatchers.IO),encode,{t,_->t.title?.let{events.add("text:$it")}},
@@ -56,7 +84,7 @@ class PlayerCardSourceTest {
             assertTrue(f.events.isEmpty())
             f.card.sessions(listOf(song(line="one")));f.expect("text:one");f.expect("art:1")
             f.card.sessions(listOf(song(art=2,line="one")));f.expect("art:2")
-            f.card.sessions(listOf(song("B",2)));f.expect("item:B:2")
+            f.card.sessions(listOf(song("B",2)));f.expect("item:B:null");f.expect("art:2")
             f.card.sessions(null);f.expect("item::null")
             f.card.update(Track(title="still not allowed"));assertTrue(f.events.isEmpty())
             f.card.setMode(MusicCardMode.MIXED);f.card.update(Track(title="host"));f.expect("item:host:null")
@@ -80,7 +108,7 @@ class PlayerCardSourceTest {
             f.card.setMode(MusicCardMode.PLAYER);f.card.sessions(listOf(r));f.expect("item:A:1")
             f.card.sessions(listOf(r.copy(clock=paused.copy(position=2500))));f.expect("text:two")
             f.card.sessions(listOf(r.copy(clock=paused.copy(position=1000))));f.expect("text:one")
-            f.card.sessions(listOf(r.copy(song=r.song.copy(mediaId="other"),lyrics=null)));f.expect("item:A:1")
+            f.card.sessions(listOf(r.copy(song=r.song.copy(mediaId="other"),lyrics=null)));f.expect("item:A:null");f.expect("art:1")
         }
     }
     @Test fun choosePlayingSessionInSystemPriorityOrder(){
@@ -106,7 +134,7 @@ class PlayerCardSourceTest {
             val b=song("B",2)
             f.card.sessions(listOf(b.copy(clock=paused.copy(status=PlaybackStatus.STOPPED))))
             f.card.replay();assertTrue(f.events.isEmpty())
-            f.card.sessions(listOf(b));f.expect("item:B:2")
+            f.card.sessions(listOf(b));f.expect("item:B:null");f.expect("art:2")
             f.card.sessions(emptyList());f.card.sessions(listOf(b));assertTrue(f.events.isEmpty())
             f.card.sessions(listOf(b.copy(line="verse")));f.expect("text:verse")
         }
@@ -137,7 +165,7 @@ class PlayerCardSourceTest {
             f.card.sessions(listOf(song(art=9)));assertTrue(started.await(1,TimeUnit.SECONDS))
             f.card.sessions(emptyList());finish.countDown()
             assertNull(f.events.poll(100,TimeUnit.MILLISECONDS))
-            f.card.sessions(listOf(song("B",2)));f.expect("item:B:2");assertTrue(f.events.isEmpty())
+            f.card.sessions(listOf(song("B",2)));f.expect("item:B:null");f.expect("art:2");assertTrue(f.events.isEmpty())
         }
     }
     @Test fun switchCancelsUnfinishedOldCoverAndMixedModeStillUsesHostText(){
