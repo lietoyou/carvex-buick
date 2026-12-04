@@ -60,6 +60,10 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private var timeline=TimedLyrics.parse(null)
     private var lastVehicleKeyNs:Long?=null
     private var vehicleKey=0
+    /** Encoded JPEGs by track identity: a switch back to a known track must not re-decode. */
+    private val encoded=object:LinkedHashMap<String,ByteArray>(8,0.75f,true){
+        override fun removeEldestEntry(eldest:MutableMap.MutableEntry<String,ByteArray>)=size>8
+    }
     // Opaque references let a journal compare text across callbacks without storing that text.
     private val recentTitles=LinkedHashMap<String,Long>(32,0.75f,true)
     private var nextTitleRef=0L
@@ -244,6 +248,12 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
         return matches.singleOrNull()
     }
+    /** Identity of the cover itself is part of the key: a track whose artwork changed must be
+     *  re-encoded, while a revisit of the same track and the same cover must not be. */
+    private fun coverKey(song:PlayerSong<S>)=listOf(song.owner,song.mediaId ?: song.title,song.artist ?: "",
+        song.duration?.toString() ?: "",song.cover?.hashCode()?.toString() ?: "").joinToString("|")
+    private fun hash(b:ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).take(6)
+        .joinToString(""){"%02x".format(it)}
     private fun choose(){
         if(track.title.isNullOrBlank())return
         val candidate=matchingPlayer()
@@ -251,6 +261,14 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         if(candidate==selected)return
         decoded?.cancel();selected=candidate
         val src=candidate?.cover?:return
+        val key=coverKey(candidate)
+        encoded[key]?.let{bytes->
+            if(jpeg?.contentEquals(bytes)==true)return
+            jpeg=bytes
+            log("Artwork item=$item player=${candidate.owner} cache=hit bytes=${bytes.size} hash=${hash(bytes)}")
+            if(first!=null)release() else image(bytes)
+            return
+        }
         val generation=item
         val epoch=gapEpoch
         decoded=scope.launch(Dispatchers.IO){
@@ -265,8 +283,8 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
                     return@synchronized
                 }
                 if(jpeg?.contentEquals(bytes)==true)return@synchronized
-                jpeg=bytes
-                log("Artwork item=$item player=${candidate.owner} readyMs=${elapsed()} bytes=${bytes.size}")
+                jpeg=bytes;encoded[key]=bytes
+                log("Artwork item=$item player=${candidate.owner} readyMs=${elapsed()} bytes=${bytes.size} hash=${hash(bytes)}")
                 if(first!=null)release() else image(bytes)
             }
         }
