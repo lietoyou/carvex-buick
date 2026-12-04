@@ -3,7 +3,10 @@
 **/build/
 local.properties
 .tools/
-# 签名材料公开：.signing/keystore.properties 与 release.jks 随仓库分发，用于可复现构建。
+# 签名材料只留在本机：口令与密钥库不再入库（历史提交里仍有副本，见 README 的说明）。
+# 克隆后从 .signing/keystore.properties.example 复制一份并填入自己的密钥库即可打包。
+.signing/keystore.properties
+.signing/*.jks
 artifacts/
 # assembleRelease 的产物（APK、mapping.txt、output-metadata.json），不属源码。
 app/release/
