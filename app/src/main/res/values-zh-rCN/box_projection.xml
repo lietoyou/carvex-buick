@@ -2,6 +2,8 @@
     <string name="video_size_title">视频尺寸</string>
     <string name="box_base_size">底层画布尺寸</string>
     <string name="box_content_size">CarWith 画布尺寸</string>
+    <string name="box_reported_dpi">上报给 CarWith 的 DPI</string>
+    <string name="box_invalid_dpi">请输入 %1$d 至 %2$d 之间的 DPI。</string>
     <string name="box_position">CarWith 左下角位置</string>
     <string name="box_width">宽度 (px)</string><string name="box_height">高度 (px)</string>
     <string name="box_x">X 向右 (px)</string><string name="box_y">Y 向上 (px)</string>
@@ -41,7 +43,7 @@
     <string name="paper_exported">已存入 Pictures/BOXOFF/%1$s，请在 CarWith 壁纸中选择。</string>
     <string name="paper_export_fail">导出失败，请检查存储空间及画布尺寸。</string>
     <string name="box_invalid">请成对填写宽高（128 至 8192）。底层宽高需为偶数，CarWith 窗口须能完整放入画布。</string>
-    <string name="box_reset">恢复跟随车机</string>
+    <string name="box_reset">恢复默认值</string>
     <string name="box_wallpaper">已选图片</string>
     <string name="box_wallpaper_failed">无法读取或保留这张图片，原壁纸未更改。</string>
     <string name="box_phone_mic">使用手机麦克风</string>

@@ -12,9 +12,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import io.github.iamr0s.carvex.BoxProjectionPrefs
 import io.github.iamr0s.carvex.R
 import io.github.iamr0s.carvex.session.CanvasLayout
+import io.github.iamr0s.carvex.sessioncore.BridgeStore
+import io.github.iamr0s.carvex.sessioncore.Options
 import io.github.iamr0s.carvex.ui.component.Panel
 import io.github.iamr0s.carvex.ui.component.SectionLabel
 import io.github.iamr0s.carvex.ui.component.SwitchRow
@@ -28,6 +31,9 @@ internal fun VideoSizeSettings() {
     val store = remember(context) { BoxProjectionPrefs(context) }
     var saved by remember(store) { mutableStateOf(store.read()) }
     var fields by rememberSaveable { mutableStateOf(saved.editFields()) }
+    val options by BridgeStore.options.collectAsStateWithLifecycle()
+    var dpiText by rememberSaveable { mutableStateOf(options.dpi.toString()) }
+    val dpi = dpiText.toIntOrNull()?.takeIf { it in Options.REPORTED_DPI_RANGE }
     val layout = BoxProjectionPrefs.parse(fields)
     val focus = LocalFocusManager.current
     SectionLabel(stringResource(R.string.video_size_title))
@@ -60,21 +66,39 @@ internal fun VideoSizeSettings() {
                         )
                     }
                 }
+                if (title == R.string.box_content_size) {
+                    OutlinedTextField(
+                        value = dpiText,
+                        onValueChange = { value -> if (value.all(Char::isDigit)) dpiText = value },
+                        label = { Text(stringResource(R.string.box_reported_dpi)) },
+                        singleLine = true,
+                        isError = dpi == null,
+                        modifier = Modifier.fillMaxWidth(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                    )
+                    if (dpi == null) Text(
+                        stringResource(R.string.box_invalid_dpi, Options.REPORTED_DPI_RANGE.first, Options.REPORTED_DPI_RANGE.last),
+                        color = MaterialTheme.colorScheme.error,
+                    )
+                }
             }
             if (layout == null) Text(stringResource(R.string.box_invalid), color = MaterialTheme.colorScheme.error)
             Text(stringResource(R.string.box_layout_hint), style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Button(enabled = layout != null && layout != saved, onClick = {
-                    layout?.let {
-                        store.save(it)
-                        saved = it
-                        fields = it.editFields()
+                Button(enabled = layout != null && dpi != null && (layout != saved || dpi != options.dpi), onClick = {
+                    if (layout != null && dpi != null) {
+                        if (dpi != options.dpi) BridgeStore.configure(BridgeStore.options.value.copy(dpi = dpi))
+                        if (layout != saved) store.save(layout)
+                        saved = layout
+                        fields = layout.editFields()
+                        dpiText = dpi.toString()
                         focus.clearFocus()
                     }
                 }) { Text(stringResource(R.string.box_save)) }
-                TextButton(enabled = fields != CanvasLayout().editFields(), onClick = {
+                TextButton(enabled = fields != CanvasLayout().editFields() || dpiText != Options.DEFAULT_REPORTED_DPI.toString(), onClick = {
                     fields = CanvasLayout().editFields()
+                    dpiText = Options.DEFAULT_REPORTED_DPI.toString()
                 }) { Text(stringResource(R.string.box_reset)) }
             }
         }
