@@ -95,15 +95,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.update(bytes)
     }
     internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
-        // 车机在换曲目时会自己清掉封面，所以 item 帧必须带一次文件引用才能绑定。新曲目还没有自己的
-        // 封面时，先绑上一张的编号：车机手上已有这个文件，于是继续显示旧图，等新图到达再换。
-        nowPlaying.replaceItem(track,trace){
-            if(bytes!=null)artwork.replaceItem(bytes)
-            else {
-                val previous=artwork.lastOfferId()
-                if(previous==null || !nowPlaying.announceArtwork(previous))artwork.replaceItem(null)
-            }
-        }
+        // 车机只在曲目帧里认封面，事后再发的文件不会重绘。所以曲目帧要么带这一首自己的图，
+        // 要么带空文件（0 字节）明确清空——没有图时宁可空白，也不要继续挂着上一首的封面。
+        nowPlaying.replaceItem(track,trace){artwork.replaceItem(bytes)}
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
