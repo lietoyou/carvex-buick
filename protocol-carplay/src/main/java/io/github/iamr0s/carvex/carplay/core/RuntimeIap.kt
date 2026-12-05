@@ -95,9 +95,9 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.update(bytes)
     }
     internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
-        // 车机只在曲目帧里认封面，事后再发的文件不会重绘。所以曲目帧要么带这一首自己的图，
-        // 要么带空文件（0 字节）明确清空——没有图时宁可空白，也不要继续挂着上一首的封面。
-        nowPlaying.replaceItem(track,trace){artwork.replaceItem(bytes)}
+        // 曲目帧带 0 字节不是“清空”：车机会把它当成“本曲目封面已绑定”，之后补发的图不再重绘，
+        // 屏幕停在上一首的封面上。要让这一首干净地空着，就干脆不绑——换曲目时车机自己会清。
+        nowPlaying.replaceItem(track,trace){if(bytes!=null)artwork.replaceItem(bytes)}
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
