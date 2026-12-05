@@ -18,11 +18,15 @@ internal class NowPlayingArtwork(
     private var current:ByteArray?=null
     private var attempted:ByteArray?=null
     private var active:Transfer?=null
+    /** Last file id announced to the peer; reused to bind an item frame before its cover exists. */
+    private var lastId:Int?=null
     private var nextId=128
     private var enabled=false
     private var silent=false
     private fun deadline()=now()+15_000_000_000L // local inactivity budget, not a peer requirement
     @Synchronized fun pending()=active!=null
+    /** The file the peer already holds; a new item can point at it instead of clearing the image. */
+    @Synchronized fun lastOfferId():Int?=lastId
 
     @Synchronized fun subscription(wanted:Boolean) {
         cancel()
@@ -50,7 +54,7 @@ internal class NowPlayingArtwork(
         offer()
     }
     @Synchronized fun close() {
-        enabled=false;active=null;current=null;attempted=null
+        enabled=false;active=null;current=null;attempted=null;lastId=null
     }
     private fun cancel(){
         val old=active?:return
@@ -72,6 +76,7 @@ internal class NowPlayingArtwork(
         val id=nextId
         nextId=if(id==255)128 else id+1
         if(!announce(id))return
+        lastId=id
         val t=Transfer(id,data,deadline())
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()

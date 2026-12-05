@@ -248,10 +248,10 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         }
         return matches.singleOrNull()
     }
-    /** Identity of the cover itself is part of the key: a track whose artwork changed must be
-     *  re-encoded, while a revisit of the same track and the same cover must not be. */
+    /** 按曲目身份缓存，不把封面对象本身算进去：同一个 PlayerCover 每次元数据回调都会重建，
+     *  带上它的 hashCode 会让“切回听过的歌”永远命中不了。 */
     private fun coverKey(song:PlayerSong<S>)=listOf(song.owner,song.mediaId ?: song.title,song.artist ?: "",
-        song.duration?.toString() ?: "",song.cover?.hashCode()?.toString() ?: "").joinToString("|")
+        song.duration?.toString() ?: "").joinToString("|")
     private fun hash(b:ByteArray)=MessageDigest.getInstance("SHA-256").digest(b).take(6)
         .joinToString(""){"%02x".format(it)}
     private fun choose(){
@@ -262,13 +262,6 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         decoded?.cancel();selected=candidate
         val src=candidate?.cover?:return
         val key=coverKey(candidate)
-        encoded[key]?.let{bytes->
-            if(jpeg?.contentEquals(bytes)==true)return
-            jpeg=bytes
-            log("Artwork item=$item player=${candidate.owner} cache=hit bytes=${bytes.size} hash=${hash(bytes)}")
-            if(first!=null)release() else image(bytes)
-            return
-        }
         val generation=item
         val epoch=gapEpoch
         decoded=scope.launch(Dispatchers.IO){
