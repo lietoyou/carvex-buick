@@ -36,7 +36,8 @@ class MusicCardTest {
             assertTrue(f.events.isEmpty())
             f.card.replay();f.next("item:line two:7")
             assertEquals(b,f.items.remove().persistentId)
-            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:null");f.next("art:7")
+            // 回到听过的曲目：缓存命中，首帧就是歌名＋封面，不再经过空白帧。
+            f.card.players(listOf(f.player("A",7)));f.frame("A");f.next("item:A:7")
             assertEquals(a,f.items.remove().persistentId)
         }
     }
@@ -47,7 +48,7 @@ class MusicCardTest {
             f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
             f.card.players(listOf(f.player("B",2)));f.frame("B");f.next("item:B:null");f.next("art:2")
             val decoded=encodes
-            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:null");f.next("art:1")
+            f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
             assertEquals("a known track must not be decoded twice",decoded,encodes)
         }
     }

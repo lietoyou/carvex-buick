@@ -295,7 +295,16 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         val keyAge=lastVehicleKeyNs?.let{(since-it)/1_000_000}
         log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"} mode=$mode lastVehicleKey=${lastVehicleKeyNs?.let{vehicleKey.toString(16)}?:"none"} keyAgeMs=${keyAge?:"-"}")
         // A skip replaces the old item's cover before any decode for the new item.
-        if(switching)release(matchingPlayer()) else if(players!=null)armFirstFrame()
+        if(switching){
+            // 听过的曲目直接把已编码的图放进首帧：标题和封面一起到，既不空白也不用再传一次。
+            val match=matchingPlayer()
+            val cached=match?.let{coverKey(it)}?.let{encoded[it]}
+            if(cached!=null){
+                jpeg=cached
+                log("Artwork item=$item player=${match?.owner} cache=switch bytes=${cached.size} hash=${hash(cached)}")
+            }
+            release(match)
+        } else if(players!=null)armFirstFrame()
     }
     private fun armFirstFrame(){
         val generation=item
