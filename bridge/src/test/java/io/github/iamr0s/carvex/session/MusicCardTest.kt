@@ -50,7 +50,7 @@ class MusicCardTest {
         var encodes=0
         Fixture(2000){n->encodes++;byteArrayOf(n.toByte())}.use{f->
             f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
-            f.card.players(listOf(f.player("B",2)));f.frame("B");f.next("item:B:null");f.next("art:2")
+            f.card.players(listOf(f.player("B",2)));f.frame("B");f.next("item:B:2")
             val decoded=encodes
             f.card.players(listOf(f.player("A",1)));f.frame("A");f.next("item:A:1")
             assertEquals("a known track must not be decoded twice",decoded,encodes)
