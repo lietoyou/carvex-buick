@@ -35,7 +35,10 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
     private val firstFrameBudgetMs:Long=250,
     private val playerGapMs:Long=1200,
     private val transitionCover:(String,ByteArray)->Boolean=::qqTransitionCover,
-    private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime):AutoCloseable {
+    private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime,
+    /** A track change holds the card until the new cover is in hand, so the receiver never pairs
+     *  the new title with the previous image. Bounded: past this the blank frame goes out. */
+    private val switchWaitMs:Long=firstFrameBudgetMs):AutoCloseable {
     private var closed=false
     private var track=Track()
     private var players:List<PlayerSong<S>>?=null
@@ -271,8 +274,9 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
                 if(closed || generation!=item || epoch!=gapEpoch || selected!==candidate)return@synchronized
                 if(bytes==null){log("Artwork item=$item player=${candidate.owner} unreadable");return@synchronized}
                 if(transition){
-                    log("Artwork item=$item player=${candidate.owner} transition-cover action=${if(first!=null)"first-blank" else "keep-current"}")
-                    if(first!=null)release()
+                    // QQ Music's transition JPEG is not this item's cover. While the card waits for
+                    // the real image it must not end the wait; after the frame it is only a no-op.
+                    log("Artwork item=$item player=${candidate.owner} transition-cover action=${if(first!=null)"keep-waiting" else "keep-current"}")
                     return@synchronized
                 }
                 if(jpeg?.contentEquals(bytes)==true)return@synchronized
@@ -288,21 +292,23 @@ internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val enc
         val keyAge=lastVehicleKeyNs?.let{(since-it)/1_000_000}
         log("Artwork item=$item reason=$reason queue=${t.queueIndex?:"?"} durationMs=${t.durationMs?:"?"} mode=$mode lastVehicleKey=${lastVehicleKeyNs?.let{vehicleKey.toString(16)}?:"none"} keyAgeMs=${keyAge?:"-"}")
         // A skip replaces the old item's cover before any decode for the new item.
+        // 车机只在曲目帧里认封面，所以切歌时要等这一首自己的图再发首帧：标题和封面一起到。
+        // 听过的曲目直接用缓存，零等待；预算内没等到图才退回空帧，免得播放器不说话时卡片被冻住。
         if(switching){
-            // 听过的曲目直接把已编码的图放进首帧：标题和封面一起到，既不空白也不用再传一次。
             val match=matchingPlayer()
             val cached=match?.let{coverKey(it)}?.let{encoded[it]}
             if(cached!=null){
                 jpeg=cached
                 log("Artwork item=$item player=${match?.owner} cache=switch bytes=${cached.size} hash=${hash(cached)}")
-            }
-            release(match)
+                release(match)
+            } else if(players!=null)armFirstFrame(switchWaitMs)
+            else release(match)
         } else if(players!=null)armFirstFrame()
     }
-    private fun armFirstFrame(){
+    private fun armFirstFrame(budgetMs:Long=firstFrameBudgetMs){
         val generation=item
         val epoch=gapEpoch
-        timer=scope.launch{delay((firstFrameBudgetMs-elapsed()).coerceAtLeast(0));synchronized(this@MusicCard){
+        timer=scope.launch{delay((budgetMs-elapsed()).coerceAtLeast(0));synchronized(this@MusicCard){
             if(!closed && epoch==gapEpoch && item==generation)release()
         }}
     }
