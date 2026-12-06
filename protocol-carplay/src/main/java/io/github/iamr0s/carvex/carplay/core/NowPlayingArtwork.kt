@@ -7,7 +7,9 @@ import java.nio.ByteBuffer
 internal class NowPlayingArtwork(
     private val capacity:()->Int, private val announce:(Int)->Boolean,
     private val send:(ByteArray,(Throwable?)->Unit)->Boolean, private val log:(String)->Unit,
-    private val now:()->Long=System::nanoTime
+    private val now:()->Long=System::nanoTime,
+    /** 文件编号分配器；默认走进程级游标，测试可注入自己的计数器。 */
+    private val idOf:()->Int=::nextFileId
 ) {
     private enum class Phase { OFFERED, SENDING, PAUSED, SENT }
     private class Transfer(val id:Int,val bytes:ByteArray,var deadline:Long) {
@@ -18,7 +20,6 @@ internal class NowPlayingArtwork(
     private var current:ByteArray?=null
     private var attempted:ByteArray?=null
     private var active:Transfer?=null
-    private var nextId=128
     private var enabled=false
     private var silent=false
     private fun deadline()=now()+15_000_000_000L // local inactivity budget, not a peer requirement
@@ -69,8 +70,7 @@ internal class NowPlayingArtwork(
         attempted=data
         // File IDs identify transfers, not persistent album-cache entries. After an item
         // reset (or re-subscription), offer a new transfer even for identical JPEG bytes.
-        val id=nextId
-        nextId=if(id==255)128 else id+1
+        val id=idOf()
         if(!announce(id))return
         val t=Transfer(id,data,deadline())
         active=t
@@ -121,5 +121,18 @@ internal class NowPlayingArtwork(
             }
         }})finish(t)
     }
-    companion object { const val MAX_BYTES=256*1024 }
+    companion object {
+        const val MAX_BYTES=256*1024
+        private const val ID_FIRST=128
+        private const val ID_LAST=255
+        /** 进程级游标：换一次连接不能又从头用 128，否则车机会把上一次会话缓存的文件当成新的。 */
+        private val idCursor=java.util.concurrent.atomic.AtomicInteger(ID_FIRST)
+        private fun nextFileId():Int{
+            while(true){
+                val current=idCursor.get()
+                val next=if(current>=ID_LAST)ID_FIRST else current+1
+                if(idCursor.compareAndSet(current,next))return current
+            }
+        }
+    }
 }

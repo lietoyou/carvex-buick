@@ -10,7 +10,9 @@ class NowPlayingArtworkTest {
         val done=mutableListOf<(Throwable?)->Unit>()
         var now=0L
         var room=10
-        val art=NowPlayingArtwork({room},{ids.add(it)},{b,ack->file.add(b);done.add(ack);true},{},{now})
+        private var nextId=128
+        val art=NowPlayingArtwork({room},{ids.add(it)},{b,ack->file.add(b);done.add(ack);true},{},{now},
+            {nextId.also{nextId=if(it==255)128 else it+1}})
         fun commands()=file.map{it[1].toInt() and 255}
     }
     @Test fun waitsForStartAndPacesChunksByAck(){
