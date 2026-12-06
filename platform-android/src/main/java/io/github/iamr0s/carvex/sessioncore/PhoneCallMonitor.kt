@@ -48,7 +48,9 @@ class PhoneCallMonitor(
         if (closed) return
         val managed = if (context.checkSelfPermission(Manifest.permission.READ_PHONE_STATE) == PackageManager.PERMISSION_GRANTED)
             runCatching { telecom?.isInCall }.getOrNull() else null
-        val active = managed ?: runCatching { audio?.mode }.getOrNull()?.let { it == AudioManager.MODE_IN_CALL }
+        val active = managed ?: runCatching { audio?.mode }.getOrNull()?.let {
+            it == AudioManager.MODE_IN_CALL || it == AudioManager.MODE_IN_COMMUNICATION
+        }
             ?: return
         if (last == active) return
         last = active

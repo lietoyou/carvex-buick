@@ -41,6 +41,9 @@ internal class HostAudioFollower(
     private var handsFreeBusy=false
     private var receiverHoldsMain=false
     private var interruptedMusic=false
+    /** 自上次播放以来出现过通话：不要求通话那一刻音乐还挂着，否则“先停音乐再打电话”永远不恢复。 */
+    private var callSeen=false
+    private var hostPlaying=false
     private var observedCall=false
     private var phoneActive=false
     private var closed=false
@@ -76,6 +79,7 @@ internal class HostAudioFollower(
         if(busy){
             interruptedMusic=slots.getValue(types.getValue(1)).installed?.category==1
             observedCall=phoneActive
+            callSeen=true
         }
         handsFreeBusy=busy
         if(!busy && !observedCall)interruptedMusic=false
@@ -83,6 +87,7 @@ internal class HostAudioFollower(
     }
     @Synchronized fun phoneCall(active:Boolean){
         phoneActive=active
+        if(active)callSeen=true
         if(active && handsFreeBusy)observedCall=true
         if(active && slots.getValue(types.getValue(1)).wanted?.postCallLoan==true)update(1,allowLoan=false)
     }
@@ -107,6 +112,11 @@ internal class HostAudioFollower(
         if(closed || category !in types || state !in 0..1)return
         reported[category]=state==1
         if(category==1 && state==0 && !handsFreeBusy && !phoneActive)interruptedMusic=false
+        if(category==1){
+            val rising=state==1 && !hostPlaying
+            hostPlaying=state==1
+            if(rising)resumeAfterCall()
+        }
         val slot=slots.getValue(types.getValue(category))
         if(state==0 && slot.wanted?.category==category)slot.pending=null
         update(category)
@@ -116,14 +126,24 @@ internal class HostAudioFollower(
         microphone=state==1
         update(3)
     }
+    /** 通话结束后宿主重新开始播放：车机可能还攥着主音频，试一次把它要回来（失败就按借用条件走）。 */
+    private fun resumeAfterCall(){
+        if(closed || !started || !callSeen)return
+        if(!receiverHoldsMain || handsFreeBusy || phoneActive)return
+        val slot=slots.getValue(types.getValue(1))
+        if(slot.hostCategory!=1)return
+        callSeen=false
+        recoveryLog("MainAudio resume after call; receiver holds main, attempting reclaim")
+        update(1,allowLoan=true)
+    }
     @Synchronized fun pcm(data:ByteArray,category:Int,format:PcmFormat,nonzero:Boolean=data.any{it!=0.toByte()}){
         if(closed || category !in types || !format.accepts(data.size))return
         formats[category]=format
         // PCM carries samples, not lifecycle: neither an early nor a late block opens a stream.
         if(!reported[category])return
         val slot=slots.getValue(types.getValue(category))
-        if(category==1 && nonzero && interruptedMusic && observedCall && !handsFreeBusy && !phoneActive){
-            interruptedMusic=false
+        if(category==1 && nonzero && (interruptedMusic || callSeen) && (observedCall || callSeen) && !handsFreeBusy && !phoneActive){
+            interruptedMusic=false;callSeen=false
             if(receiverHoldsMain && slot.hostCategory==1){
                 recoveryLog("MainAudio post-call media resumed with nonzero PCM; checking receiver loan terms")
                 update(1,allowLoan=true)
