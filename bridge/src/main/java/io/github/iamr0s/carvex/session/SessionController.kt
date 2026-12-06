@@ -172,6 +172,8 @@ class SessionController(
             BridgeStore.log(id,"Music host PCM first nonzero block for activation source=${format.rate}/${format.channels} bytes=$size; before forwarding")
         },recoveryLog={BridgeStore.log(id,it)})) else null
         val onDemandMic=AtomicBoolean(false)
+        /** 对端是否支持双工语音（air.canStartDuplexSpeech() 的结果，供语音键诊断使用）。 */
+        val duplexSpeech=AtomicBoolean(false)
         val micListener=AtomicBoolean(false)
         val micQueryLogged=AtomicReference<String?>()
         val audioDemand=r.own(AudioDemandGate())
@@ -562,6 +564,11 @@ class SessionController(
         fun directVoiceAction(action:String):Boolean{
             BridgeStore.log(id,"Voice trigger source=protocol action="+(action.toIntOrNull()?.toString()?:"unknown")+
                 " monoNs="+System.nanoTime()+" speechSetupAvailable="+(startSpeech.get()!=null))
+            // 语音上行不可用时，把每一个门逐个打出来：一次按键就能分辨是设置、权限、还是对端能力。
+            if(startSpeech.get()==null)BridgeStore.log(id,"Voice speech setup missing: phoneMic="+phoneMic+
+                " protocolMic="+protocolCaps.microphone+" hostMic="+caps.microphone+" micListener="+micListener.get()+
+                " onDemandMic="+onDemandMic.get()+" peerDuplex="+duplexSpeech.get()+
+                " audioReady="+(startAudio.get()!=null))
             BridgeStore.recordCarPlayKey(CarPlayEvents.voice(action))
             val raw=action.toIntOrNull()?:return false
             if(raw==2 && follower==null){
@@ -848,7 +855,8 @@ class SessionController(
                 runner.projectionHandoffCommitted(air)
                 receiverAudio.set(air.receiverAudio)
                 if(follower!=null){
-                    onDemandMic.set(!phoneMic && protocolCaps.microphone && caps.microphone && air.canStartDuplexSpeech())
+                    duplexSpeech.set(air.canStartDuplexSpeech())
+                    onDemandMic.set(!phoneMic && protocolCaps.microphone && caps.microphone && duplexSpeech.get())
                     fun reportAudio(error:String?=null){
                         val message="跟随 CarWith · 已建通道 ${audio.categories().sorted()}"+(error?.let{" · $it"}?:"")
                         BridgeStore.update(id){it.copy(audioStatus=message)}
