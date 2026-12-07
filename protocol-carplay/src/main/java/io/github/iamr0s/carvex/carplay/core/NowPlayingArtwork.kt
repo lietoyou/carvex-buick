@@ -125,8 +125,16 @@ internal class NowPlayingArtwork(
         const val MAX_BYTES=256*1024
         private const val ID_FIRST=128
         private const val ID_LAST=255
-        /** 进程级游标：换一次连接不能又从头用 128，否则车机会把上一次会话缓存的文件当成新的。 */
-        private val idCursor=java.util.concurrent.atomic.AtomicInteger(ID_FIRST)
+        /**
+         * 游标：换一次连接不能又从头用 128，否则车机会把上一次会话缓存的文件当成新的。
+         *
+         * 但车机的图片缓存**跨连接也存在**（关机不彻底时甚至跨上下午），而编号只有 1 字节
+         * （128..255，128 个槽位）。进程重启后若又从 128 开始，就会复用上一天缓存里的编号，
+         * 车机看到"已知编号"便沿用旧图——表现为"切歌了但封面一直是同一张"。
+         * 所以起点用开机时刻派生的偏移，保证重启后落在不同编号上。
+         */
+        private val idCursor=java.util.concurrent.atomic.AtomicInteger(
+            ID_FIRST+(System.currentTimeMillis()/1000%((ID_LAST-ID_FIRST+1).toLong())).toInt())
         private fun nextFileId():Int{
             while(true){
                 val current=idCursor.get()
