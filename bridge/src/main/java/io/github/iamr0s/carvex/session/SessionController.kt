@@ -289,7 +289,11 @@ class SessionController(
                     "touch-listener"->BridgeStore.update(id){it.copy(touch=value==1)}
                     "microphone-listener"->{micListener.set(value==1);if(value==0)follower?.wake(0)}
                     "host-wakeup-audio-state"->if(value==0 || micListener.get() && onDemandMic.get())follower?.wake(value)
-                    "host-binder-died","host-disconnected","host-binding-died","host-destroy","host-null-binding","host-bind-error"->failure(java.io.IOException(name))
+                    // 对端进程已死、绑定彻底失效、对端拒绝绑定：重试同一个 binder 不会成功，
+                    // 按终态收尾（IllegalStateException 已在终态集合里），等用户重新发起。
+                    "host-binder-died","host-binding-died","host-null-binding"->failure(IllegalStateException(name))
+                    // 解绑/服务销毁/绑定失败：对端可能重启，保留原有的可重试路径。
+                    "host-disconnected","host-destroy","host-bind-error"->failure(java.io.IOException(name))
                 }
             }
             override fun pcm(data:ByteArray,category:Int,rate:Int,channels:Int,encoding:Int){
