@@ -14,6 +14,11 @@ class LinkHealthTest {
         assertEquals("vehicle gone: bluetooth and carplay link lost",
             judge(LinkHealth(),reader=false,bt=false,silent=0))
     }
+    @Test fun establishingSessionIsNeverJudgedAsGone(){
+        assertNull("handshake: bluetooth may still be connecting and the reader not started",
+            judge(LinkHealth(),reader=false,bt=false,silent=0,frames=0))
+        assertNull(judge(LinkHealth(),reader=false,bt=false,silent=25_000,frames=0))
+    }
     @Test fun lostBluetoothAloneIsNotAVerdict(){
         assertNull("carplay still alive, bluetooth handoff is expected to drop it",
             judge(LinkHealth(),reader=true,bt=false,silent=1_500))

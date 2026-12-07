@@ -25,7 +25,9 @@ internal class LinkHealth(
     fun judge(readerRunning:Boolean?,handsetLink:Boolean,bluetoothExpected:Boolean,
               controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long):String?{
         val controlDown=readerRunning==false||controlSilentMs>this.controlSilentMs
-        if(bluetoothExpected&&!handsetLink&&controlDown){
+        // 必须先真的连通过（出过帧）才允许判"车机消失"。否则在连接建立阶段——蓝牙还没连上、
+        // 控制读线程还没起来——会被误判成车机没了，进而把 CarWith 也断掉，陷入连不上的循环。
+        if(bluetoothExpected&&!handsetLink&&controlDown&&videoFrames>0L){
             suspect=0
             return "vehicle gone: bluetooth and carplay link lost"
         }
