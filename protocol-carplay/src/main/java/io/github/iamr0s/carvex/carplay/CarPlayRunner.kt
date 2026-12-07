@@ -142,6 +142,7 @@ class CarPlayRunner(
         host::voice,
         host::warn,
         localFps,
+        { handsFree?.linkPresent ?: true },
         security,
         sourceContextCurrent,
         controlPublication = controlPublication,

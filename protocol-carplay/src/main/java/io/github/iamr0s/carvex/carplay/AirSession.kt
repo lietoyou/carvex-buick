@@ -39,6 +39,8 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
      *  注入而不是直接调用 VideoEncoder：编码器属于上层的会话编排层（:session），
      *  而本类在分层上位于它**下面**（:protocol-carplay）。直接引用会形成环。 */
     private val localFps:(Int,Int,Int)->Int?={_,_,_->null},
+    /** 车机侧的蓝牙链路是否还在（车机断电/走远时为 false），用于把“链路断开”判准。 */
+    private val handsetLink:()->Boolean={true},
     private val securityBinding:SecurityBinding,
     private val sourceContextCurrent:()->Boolean,
     /** Selected internally for this peer; not inferred from physical transport. */
@@ -771,6 +773,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             var readLoggedAt:Long?=null
             var signature=""
             var linkLostReported=false
+            val linkHealth=LinkHealth()
             while(isActive){
                 delay(1000)
                 val now=System.nanoTime()
@@ -783,10 +786,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 // 链路断开判定：三条路并联，任一成立即结束会话并留下唯一一条原因。
                 // 正常播放时入站控制报文至少每 2 s 一条（实测 ctrlRxAge 峰值 2.0 s），
                 // 视频帧龄期峰值 37 ms，所以 20 s / 10 s 的阈值不会误判。
-                if(!linkLostReported && videoFrames>0){
+                if(!linkLostReported){
                     val ctrlMs=(client?.lastMessageNanos?:0L).takeIf{it!=0L}?.let{(now-it)/1_000_000}?:0L
                     val videoMs=if(lastVideoNanos==0L)0 else (now-lastVideoNanos)/1_000_000
-                    val reason=LinkHealth.lostReason(client?.readerRunning,ctrlMs,videoMs,videoFrames)
+                    val reason=linkHealth.judge(client?.readerRunning,handsetLink(),ctrlMs,videoMs,videoFrames)
                     if(reason!=null){
                         linkLostReported=true
                         log("Link lost: $reason; closing session")

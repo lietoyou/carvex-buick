@@ -21,6 +21,9 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
     private val adapter=context.getSystemService(BluetoothManager::class.java)?.adapter
     private var profile:BluetoothProfile?=null
     private var audioBusy:Boolean?=null
+    /** HFP profile 是否还连着：车机断电/走远时它会先变 false，是判断"车机没了"的硬信号。 */
+    @Volatile var linkPresent:Boolean=true
+        private set
     @Synchronized private fun audioState(busy:Boolean){
         if(closed.get() || busy==audioBusy)return
         audioBusy=busy
@@ -35,6 +38,8 @@ class VehicleHandsFreeMonitor(private val context:Context,private val target:Str
             val state=intent.getIntExtra(BluetoothProfile.EXTRA_STATE,-1)
             when(intent.action){
                 BluetoothHeadset.ACTION_CONNECTION_STATE_CHANGED->{
+                    if(state==BluetoothProfile.STATE_CONNECTED)linkPresent=true
+                    if(state==BluetoothProfile.STATE_DISCONNECTED)linkPresent=false
                     report("change",state)
                     if(state==BluetoothProfile.STATE_DISCONNECTED)audioState(false)
                 }
