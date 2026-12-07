@@ -770,6 +770,7 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             var loggedAt=System.nanoTime()
             var readLoggedAt:Long?=null
             var signature=""
+            var linkLostReported=false
             while(isActive){
                 delay(1000)
                 val now=System.nanoTime()
@@ -779,6 +780,19 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     client?.let{log("Control read "+it.readDiagnostics(now))}
                 }
                 fun age(ns:Long)=if(ns==0L)"-" else ((now-ns)/1_000_000).toString()+"ms"
+                // 链路断开判定：三条路并联，任一成立即结束会话并留下唯一一条原因。
+                // 正常播放时入站控制报文至少每 2 s 一条（实测 ctrlRxAge 峰值 2.0 s），
+                // 视频帧龄期峰值 37 ms，所以 20 s / 10 s 的阈值不会误判。
+                if(!linkLostReported && videoFrames>0){
+                    val ctrlMs=(client?.lastMessageNanos?:0L).takeIf{it!=0L}?.let{(now-it)/1_000_000}?:0L
+                    val videoMs=if(lastVideoNanos==0L)0 else (now-lastVideoNanos)/1_000_000
+                    val reason=LinkHealth.lostReason(client?.readerRunning,ctrlMs,videoMs,videoFrames)
+                    if(reason!=null){
+                        linkLostReported=true
+                        log("Link lost: $reason; closing session")
+                        failure(TransportException(TransportErrorCategory.STREAM_EOF,"link lost: $reason"))
+                    }
+                }
                 val pending=client?.pendingCount?:0
                 val audio=audioTransports.entries.sortedBy{it.key}.joinToString(","){ (cat,t)->
                     "c"+cat+"="+t.packetsSent+"/"+age(t.lastPacketNanos)
