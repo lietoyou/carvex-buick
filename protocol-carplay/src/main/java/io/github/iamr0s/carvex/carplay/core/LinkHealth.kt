@@ -22,15 +22,21 @@ package io.github.iamr0s.carvex.carplay.core
  * 首帧之前不做软判断，避免把握手阶段当断线。
  */
 internal class LinkHealth(
-    private val controlSilentMs:Long=20_000L,
-    private val videoStallMs:Long=10_000L,
+    private val controlSilentMs:Long=CONTROL_SILENT_MS,
+    private val videoStallMs:Long=VIDEO_STALL_MS,
     private val confirmTicks:Int=5,
 ) {
+    internal companion object {
+        const val CONTROL_SILENT_MS:Long=20_000L
+        const val VIDEO_STALL_MS:Long=10_000L
+    }
     private var suspect=0
 
     fun judge(readerRunning:Boolean?,handsetLink:Boolean,bluetoothExpected:Boolean,
               controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long,
-              wifiPresent:Boolean=true,wifiExpected:Boolean=false):String?{
+              wifiPresent:Boolean=true,wifiExpected:Boolean=false,healthy:Boolean=true):String?{
+        // 三条链路必须同时正常过，才谈得上"三个都掉了"。没正常过就不做任何判定。
+        if(!healthy){suspect=0;return null}
         val controlDown=readerRunning==false||controlSilentMs>this.controlSilentMs
         val wifiGone=wifiExpected&&!wifiPresent
         // 必须先真的连通过（出过帧）才允许判"车机消失"。否则在连接建立阶段——蓝牙还没连上、
