@@ -3,9 +3,12 @@ package io.github.iamr0s.carvex.carplay.core
 /**
  * 链路是否已经断开。
  *
- * **终态（车机真的没了，需要连 CarWith 一起断）——两条都要凑齐：**
+ * **终态（车机真的没了，需要连 CarWith 一起断）——三条都要凑齐：**
  * - 蓝牙链路消失（车机断电/走远）；**并且**
- * - CarPlay 控制面也断了（读线程停止，或 20 s 没有任何入站报文）。
+ * - CarPlay 控制面也断了（读线程停止，或 20 s 没有任何入站报文）；**并且**
+ * - 会话走的是车机 Wi-Fi，而这条 Wi-Fi 已经不在了。
+ *
+ * 只断一两头不算：应用可能主动交接蓝牙，Wi-Fi 也可能只是换了条链路。
  *
  * 只断一头不算：蓝牙掉了但 CarPlay 还在跑（例如应用主动交接了蓝牙），不能因此断会话。
  *
@@ -26,13 +29,15 @@ internal class LinkHealth(
     private var suspect=0
 
     fun judge(readerRunning:Boolean?,handsetLink:Boolean,bluetoothExpected:Boolean,
-              controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long):String?{
+              controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long,
+              wifiPresent:Boolean=true,wifiExpected:Boolean=false):String?{
         val controlDown=readerRunning==false||controlSilentMs>this.controlSilentMs
+        val wifiGone=wifiExpected&&!wifiPresent
         // 必须先真的连通过（出过帧）才允许判"车机消失"。否则在连接建立阶段——蓝牙还没连上、
         // 控制读线程还没起来——会被误判成车机没了，进而把 CarWith 也断掉，陷入连不上的循环。
-        if(bluetoothExpected&&!handsetLink&&controlDown&&videoFrames>0L){
+        if(bluetoothExpected&&!handsetLink&&controlDown&&videoFrames>0L&&(!wifiExpected||wifiGone)){
             suspect=0
-            return "vehicle gone: bluetooth and carplay link lost"
+            return "vehicle gone: bluetooth and carplay link lost"+(if(wifiExpected)"; car wifi gone" else "")
         }
         if(videoFrames<=0L){suspect=0;return null}
         if(readerRunning==false){suspect=0;return "control reader stopped"}

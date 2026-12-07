@@ -789,8 +789,13 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                 if(!linkLostReported){
                     val ctrlMs=(client?.lastMessageNanos?:0L).takeIf{it!=0L}?.let{(now-it)/1_000_000}?:0L
                     val videoMs=if(lastVideoNanos==0L)0 else (now-lastVideoNanos)/1_000_000
+                    val caps=runCatching{
+                        context.getSystemService(android.net.ConnectivityManager::class.java)?.getNetworkCapabilities(network)
+                    }.getOrNull()
+                    val onWifi=caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
                     val reason=linkHealth.judge(client?.readerRunning,handsetLink(),
-                        options.keepVehicleBluetooth,ctrlMs,videoMs,videoFrames)
+                        options.keepVehicleBluetooth,ctrlMs,videoMs,videoFrames,
+                        wifiPresent=caps!=null,wifiExpected=onWifi)
                     if(reason!=null){
                         linkLostReported=true
                         // 车机本体消失（蓝牙没了）是终态：不再自动重连，界面显示已断开；

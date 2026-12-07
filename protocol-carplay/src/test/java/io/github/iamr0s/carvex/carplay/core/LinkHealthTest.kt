@@ -19,6 +19,20 @@ class LinkHealthTest {
             judge(LinkHealth(),reader=false,bt=false,silent=0,frames=0))
         assertNull(judge(LinkHealth(),reader=false,bt=false,silent=25_000,frames=0))
     }
+    @Test fun allThreeChannelsMustBeGone(){
+        val gone=LinkHealth().judge(true,false,true,21_000,12_000,900,wifiPresent=false,wifiExpected=true)
+        assertEquals("vehicle gone: bluetooth and carplay link lost; car wifi gone",gone)
+    }
+    @Test fun survivingWifiKeepsTheSessionAlive(){
+        assertNull("car wifi still there, so nobody left",
+            LinkHealth().judge(true,false,true,21_000,12_000,900,wifiPresent=true,wifiExpected=true))
+        assertNull("bluetooth still there",
+            LinkHealth().judge(true,true,true,21_000,12_000,900,wifiPresent=false,wifiExpected=true))
+    }
+    @Test fun usbSessionsFallBackToTwoConditions(){
+        assertEquals("vehicle gone: bluetooth and carplay link lost",
+            LinkHealth().judge(true,false,true,21_000,12_000,900,wifiPresent=false,wifiExpected=false))
+    }
     @Test fun lostBluetoothAloneIsNotAVerdict(){
         assertNull("carplay still alive, bluetooth handoff is expected to drop it",
             judge(LinkHealth(),reader=true,bt=false,silent=1_500))
