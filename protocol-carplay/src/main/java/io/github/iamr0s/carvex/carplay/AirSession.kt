@@ -774,6 +774,9 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
             var signature=""
             var linkLostReported=false
             val linkHealth=LinkHealth()
+            // 本次会话是否走过车机 Wi-Fi：一旦确认过就记住，网络消失后仍能按"三条齐"判定。
+            var sessionOnWifi=false
+            var wifiPresentSeen=true
             while(isActive){
                 delay(1000)
                 val now=System.nanoTime()
@@ -792,10 +795,15 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     val caps=runCatching{
                         context.getSystemService(android.net.ConnectivityManager::class.java)?.getNetworkCapabilities(network)
                     }.getOrNull()
-                    val onWifi=caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true
+                    if(caps?.hasTransport(android.net.NetworkCapabilities.TRANSPORT_WIFI)==true)sessionOnWifi=true
+                    val wifiPresent=caps!=null
+                    if(wifiPresent!=wifiPresentSeen){
+                        wifiPresentSeen=wifiPresent
+                        log(if(wifiPresent)"Car wifi back" else "Car wifi gone; bound network no longer has capabilities")
+                    }
                     val reason=linkHealth.judge(client?.readerRunning,handsetLink(),
                         options.keepVehicleBluetooth,ctrlMs,videoMs,videoFrames,
-                        wifiPresent=caps!=null,wifiExpected=onWifi)
+                        wifiPresent=wifiPresent,wifiExpected=sessionOnWifi)
                     if(reason!=null){
                         linkLostReported=true
                         // 车机本体消失（蓝牙没了）是终态：不再自动重连，界面显示已断开；
