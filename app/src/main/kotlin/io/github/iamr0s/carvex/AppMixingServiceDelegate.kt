@@ -46,6 +46,7 @@ internal class AppMixingServiceDelegate(private val service: Service) : MixingSe
         encodingSettings={if(brand.id=="xiaomi") EncodingPrefs(service).read() else EncodingSettings()},
         modes3B=brand.id=="xiaomi", navigationCardEnabled={projectionPrefs.navigationCard},
         observeMusicMode=projectionPrefs::observeMusicMode, musicHostPackage=brand.hostPackage,
+        onVehicleGone={ if(brand.id=="xiaomi")com.baidu.carlife.service.CarlifeConnectService.disconnect(service) },
         routeSource=if(brand.id=="xiaomi") ({ receive, log -> AmapRouteSource(service,receive,log) }) else null)
 
     override val session = object : MixingServiceSession {

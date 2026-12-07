@@ -56,7 +56,9 @@ class SessionController(
     private val navigationCardEnabled:()->Boolean={true},
     private val routeSource:((((RouteTotals)->Unit),(String)->Unit)->AutoCloseable)?=null,
     private val observeMusicMode:(((MusicCardMode)->Unit)->AutoCloseable)?=null,
-    private val musicHostPackage:String?=null) : CastSession {
+    private val musicHostPackage:String?=null,
+    /** 车机本体消失（蓝牙链路断了）时由 `:app` 注入：把 CarWith 侧的连接也断掉，等同于手动断开。 */
+    private val onVehicleGone:()->Unit={}) : CastSession {
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.Main.immediate)
     private var job:Job?=null
     @Volatile private var termination:SessionTermination?=null
@@ -126,6 +128,12 @@ class SessionController(
                         accessoryRejected||t is DigestRequired||t is VehicleWifiUnavailable
                     if(terminal){
                         BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail="在 "+it.stage.title+" 阶段失败",error=BridgeStore.redact(t.message?:t.javaClass.simpleName))}
+                        // 车机断电/走远：CarPlay 与蓝牙都没了，CarWith 那条连接也没有意义了。
+                        // 只在这一种终态下动手，其它失败仍按原有重试逻辑走。
+                        if(t is TransportException&&t.category==TransportErrorCategory.VEHICLE_GONE){
+                            BridgeStore.log(id,"Vehicle gone; closing the CarWith connection")
+                            runCatching{onVehicleGone()}.onFailure{BridgeStore.log(id,"Vehicle-gone disconnect failed: "+it.javaClass.simpleName)}
+                        }
                         break
                     }
                     BridgeStore.update(id){it.copy(stage=Stage.RETRY,detail="资源已释放，等待恢复连接",error=BridgeStore.redact(t.message?:"连接中断"))}
