@@ -792,8 +792,11 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                     val reason=linkHealth.judge(client?.readerRunning,handsetLink(),ctrlMs,videoMs,videoFrames)
                     if(reason!=null){
                         linkLostReported=true
-                        log("Link lost: $reason; closing session")
-                        failure(TransportException(TransportErrorCategory.STREAM_EOF,"link lost: $reason"))
+                        // 车机本体消失（蓝牙没了）是终态：不再自动重连，界面显示已断开；
+                        // 只有"还连着但没动静"才走可重试的 STREAM_EOF。
+                        val gone=reason.startsWith("vehicle bluetooth")
+                        log("Link lost: $reason; closing session"+if(gone)"; vehicle gone, not retrying" else "")
+                        failure(TransportException(if(gone)TransportErrorCategory.VEHICLE_GONE else TransportErrorCategory.STREAM_EOF,"link lost: $reason"))
                     }
                 }
                 val pending=client?.pendingCount?:0

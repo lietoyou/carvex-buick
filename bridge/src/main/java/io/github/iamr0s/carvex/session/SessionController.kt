@@ -120,7 +120,8 @@ class SessionController(
                     val terminalTransport=t is TransportException&&t.category in setOf(
                         TransportErrorCategory.PLATFORM_UNSUPPORTED,TransportErrorCategory.PERMISSION_DENIED,
                         TransportErrorCategory.INTERFACE_BIND_FAILED,
-                        TransportErrorCategory.AUTH_FAILED,TransportErrorCategory.IDENTIFICATION_REJECTED)
+                        TransportErrorCategory.AUTH_FAILED,TransportErrorCategory.IDENTIFICATION_REJECTED,
+                        TransportErrorCategory.VEHICLE_GONE)
                     val terminal=(t is IapStartupTimeout)||terminalTransport||t is PairUnsupported||t is SecurityException||t is IllegalArgumentException||t is IllegalStateException||
                         accessoryRejected||t is DigestRequired||t is VehicleWifiUnavailable
                     if(terminal){
