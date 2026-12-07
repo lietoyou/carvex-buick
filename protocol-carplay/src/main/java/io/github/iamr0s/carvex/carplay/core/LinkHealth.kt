@@ -9,9 +9,12 @@ package io.github.iamr0s.carvex.carplay.core
  *
  * 只断一头不算：蓝牙掉了但 CarPlay 还在跑（例如应用主动交接了蓝牙），不能因此断会话。
  *
- * **可重试（会话结束但不影响 CarWith）——单条成立即可：**
- * - 控制面读线程停止 / 控制面静默 20 s（需连续 5 秒确认）；
- * - 视频 10 s 不出新帧（需连续 5 秒确认）。
+ * **可重试（会话结束但不影响 CarWith）：**
+ * - 控制面读线程停止（立即，这是确定性的）；
+ * - 控制面静默 20 s **并且** 视频 10 s 不出新帧（需连续 5 秒确认）。
+ *
+ * 两个软信号必须同时成立才算链路死了：只说“车不说话了”不够——音乐暂停、画面静止时
+ * 车机本来就可能长时间不发报文，而我们的画面还在正常发出，此时断会话纯属误杀。
  *
  * 首帧之前不做软判断，避免把握手阶段当断线。
  */
@@ -32,14 +35,12 @@ internal class LinkHealth(
             return "vehicle gone: bluetooth and carplay link lost"
         }
         if(videoFrames<=0L){suspect=0;return null}
-        val soft=when{
-            controlSilentMs>this.controlSilentMs -> "control silent ${controlSilentMs}ms"
-            videoAgeMs>this.videoStallMs -> "video stalled ${videoAgeMs}ms"
-            else -> null
-        }
         if(readerRunning==false){suspect=0;return "control reader stopped"}
-        if(soft==null){suspect=0;return null}
+        val silent=controlSilentMs>this.controlSilentMs
+        val stalled=videoAgeMs>this.videoStallMs
+        if(!silent||!stalled){suspect=0;return null}
         suspect++
-        return if(suspect>=confirmTicks) "$soft (${suspect}s)" else null
+        if(suspect<confirmTicks)return null
+        return "link idle: control silent ${controlSilentMs}ms, video ${videoAgeMs}ms (${suspect}s)"
     }
 }

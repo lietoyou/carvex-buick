@@ -10,7 +10,7 @@ class LinkHealthTest {
 
     @Test fun vehicleIsGoneOnlyWhenBothBtAndCarplayAreDown(){
         assertEquals("vehicle gone: bluetooth and carplay link lost",
-            judge(LinkHealth(),reader=true,bt=false,silent=21_000))
+            judge(LinkHealth(),reader=true,bt=false,silent=21_000,video=12_000))
         assertEquals("vehicle gone: bluetooth and carplay link lost",
             judge(LinkHealth(),reader=false,bt=false,silent=0))
     }
@@ -26,19 +26,29 @@ class LinkHealthTest {
     @Test fun handedOffBluetoothIsIgnoredEntirely(){
         assertNull(judge(LinkHealth(),reader=true,bt=false,expected=false,silent=1_500))
     }
-    @Test fun carplaySilenceAloneStaysRetryable(){
+    @Test fun silenceAloneIsNotALostLink(){
+        // 音乐暂停、画面静止时车机可能长时间不说话，但我们还在正常发帧，不能判死。
         val health=LinkHealth()
-        repeat(4){assertNull(judge(health,silent=20_500))}
-        assertEquals("control silent 20500ms (5s)",judge(health,silent=20_500))
+        repeat(10){assertNull(judge(health,silent=20_500,video=37))}
+    }
+    @Test fun videoStallAloneIsNotALostLink(){
+        val health=LinkHealth()
+        repeat(10){assertNull(judge(health,silent=1_500,video=30_000))}
+    }
+    @Test fun bothSoftSignalsForFiveSecondsDecide(){
+        val health=LinkHealth()
+        repeat(4){assertNull(judge(health,silent=20_500,video=12_000))}
+        assertEquals("link idle: control silent 20500ms, video 12000ms (5s)",
+            judge(health,silent=20_500,video=12_000))
     }
     @Test fun readerStopDecidesAtOnce(){
         assertEquals("control reader stopped",judge(LinkHealth(),reader=false,bt=true,silent=0))
     }
     @Test fun oneQuietTickClearsTheCount(){
         val health=LinkHealth()
-        repeat(4){judge(health,silent=20_500)}
-        assertNull(judge(health,silent=2_000))
-        repeat(4){assertNull(judge(health,silent=20_500))}
+        repeat(4){judge(health,silent=20_500,video=12_000)}
+        assertNull(judge(health,silent=2_000,video=37))
+        repeat(4){assertNull(judge(health,silent=20_500,video=12_000))}
     }
     @Test fun softSignalsWaitForTheFirstFrame(){
         assertNull(judge(LinkHealth(),silent=60_000,video=60_000,frames=0))
