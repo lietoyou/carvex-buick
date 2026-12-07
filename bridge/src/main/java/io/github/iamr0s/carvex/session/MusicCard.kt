@@ -32,7 +32,7 @@ internal fun qqTransitionCover(owner:String, jpeg:ByteArray):Boolean {
 internal class MusicCard<S:Any>(private val scope:CoroutineScope,private val encode:(S)->ByteArray?,
     private val text:(Track,MusicFrameTrace)->Unit,private val image:(ByteArray)->Unit,
     private val newItem:(Track,ByteArray?,MusicFrameTrace)->Unit,private val log:(String)->Unit,
-    private val firstFrameBudgetMs:Long=250,
+    private val firstFrameBudgetMs:Long=800,
     private val playerGapMs:Long=1200,
     private val transitionCover:(String,ByteArray)->Boolean=::qqTransitionCover,
     private val playerTime:()->Long=android.os.SystemClock::elapsedRealtime,
