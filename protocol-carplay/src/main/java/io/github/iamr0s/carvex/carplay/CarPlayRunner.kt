@@ -5,6 +5,8 @@ import io.github.iamr0s.carvex.carplay.core.CarPlayAudioPlan
 import io.github.iamr0s.carvex.carplay.core.IapFields
 import io.github.iamr0s.carvex.carplay.core.IapLink
 import io.github.iamr0s.carvex.sessioncore.Options
+import io.github.iamr0s.carvex.sessioncore.TransportErrorCategory
+import io.github.iamr0s.carvex.sessioncore.TransportException
 import io.github.iamr0s.carvex.carplay.core.PairIdentity
 import io.github.iamr0s.carvex.sessioncore.Resources
 import io.github.iamr0s.carvex.sessioncore.VehicleHandsFreeMonitor
@@ -45,6 +47,16 @@ class CarPlayRunner(
     private val handsFreeAudio:(Boolean)->Unit={},
 ) {
     private var handsFree:VehicleHandsFreeMonitor?=null
+
+    /** 车机 Wi-Fi 掉了、蓝牙也不在了：这就是"离车"，按终态交给上层（顺带断开 CarWith）。
+     *  其它失败原样透传，连接建立期的失败不会因此被判成离车。 */
+    private fun fail(t:Throwable){
+        val wifiLost=t is java.io.IOException&&(
+            t.message?.startsWith("Wi-Fi lost")==true||t.message?.startsWith("Reused Wi-Fi lease lost")==true)
+        val gone=wifiLost&&options.keepVehicleBluetooth&&handsFree?.linkPresent==false
+        host.failure(if(gone)TransportException(TransportErrorCategory.VEHICLE_GONE,
+            "vehicle gone: "+(t.message?:"wifi lost")) else t)
+    }
     fun projectionHandoffCommitted(air:AirSession){
         air.projectionHandoffCommitted()
         handsFree?.snapshot("carplay-ready")
@@ -90,14 +102,14 @@ class CarPlayRunner(
 
     /** 加入车机 Wi-Fi 并准备网络路径。 */
     suspend fun openNetwork(bootstrap: WifiBootstrap, onFailure: (Throwable) -> Unit,request:VehicleWifiRequest?): NetworkPath =
-        Bootstrap.network(context, bootstrap, resources, host::log, onFailure, request)
+        Bootstrap.network(context, bootstrap, resources, host::log, ::fail, request)
 
     suspend fun prepareNetwork(bootstrap:WifiBootstrap,handoff:IapNetworkHandoff,
         join:suspend(WifiBootstrap)->NetworkPath):NetworkHandoffPipeline.Ready<NetworkPath,CarPlayControlPublication> {
         val pipeline=NetworkHandoffPipeline(handoff,join,
             publish={path:NetworkPath->
                 resources.own(CarPlayControlPublication(context,path,options,
-                    {runCatching{handoff.requireCurrent()}.isSuccess},host::log,host::failure)).also{publication->
+                    {runCatching{handoff.requireCurrent()}.isSuccess},host::log,::fail)).also{publication->
                     handoff.configuration()?.endpoint?.addresses.orEmpty().mapNotNull{address->
                         runCatching{Bootstrap.address(path.properties,address)}.getOrNull()
                     }.let(publication::candidates)
@@ -134,7 +146,7 @@ class CarPlayRunner(
         host::log,
         host::touch,
         host::key,
-        host::failure,
+        ::fail,
         host::runtimeChanged,
         host::ui,
         host::nightMode,
