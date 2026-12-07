@@ -1,17 +1,19 @@
 package io.github.iamr0s.carvex.carplay.core
 
 /**
- * 链路是否已经断开。分两级，避免一次抖动就把会话判死：
+ * 链路是否已经断开。
  *
- * **硬信号（立即断）**
- * - 车机蓝牙 HFP 断开：车机断电/走远时必然发生；
- * - 控制面读线程停止（socket EOF/读异常）。
+ * **终态（车机真的没了，需要连 CarWith 一起断）——两条都要凑齐：**
+ * - 蓝牙链路消失（车机断电/走远）；**并且**
+ * - CarPlay 控制面也断了（读线程停止，或 20 s 没有任何入站报文）。
  *
- * **软信号（连续 5 秒才断）**
- * - 控制面 20 s 没有任何入站报文（正常实测最长 2.0 s）；
- * - 视频 10 s 不出新帧（正常帧龄期峰值 37 ms）。
+ * 只断一头不算：蓝牙掉了但 CarPlay 还在跑（例如应用主动交接了蓝牙），不能因此断会话。
  *
- * 首帧之前不做判断，避免把握手阶段当断线。
+ * **可重试（会话结束但不影响 CarWith）——单条成立即可：**
+ * - 控制面读线程停止 / 控制面静默 20 s（需连续 5 秒确认）；
+ * - 视频 10 s 不出新帧（需连续 5 秒确认）。
+ *
+ * 首帧之前不做软判断，避免把握手阶段当断线。
  */
 internal class LinkHealth(
     private val controlSilentMs:Long=20_000L,
@@ -20,8 +22,13 @@ internal class LinkHealth(
 ) {
     private var suspect=0
 
-    fun judge(readerRunning:Boolean?,handsetLink:Boolean,controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long):String?{
-        if(!handsetLink){suspect=0;return "vehicle bluetooth link gone"}
+    fun judge(readerRunning:Boolean?,handsetLink:Boolean,bluetoothExpected:Boolean,
+              controlSilentMs:Long,videoAgeMs:Long,videoFrames:Long):String?{
+        val controlDown=readerRunning==false||controlSilentMs>this.controlSilentMs
+        if(bluetoothExpected&&!handsetLink&&controlDown){
+            suspect=0
+            return "vehicle gone: bluetooth and carplay link lost"
+        }
         if(videoFrames<=0L){suspect=0;return null}
         val soft=when{
             controlSilentMs>this.controlSilentMs -> "control silent ${controlSilentMs}ms"

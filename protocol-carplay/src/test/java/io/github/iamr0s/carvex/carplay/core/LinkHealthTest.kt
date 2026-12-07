@@ -4,22 +4,38 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class LinkHealthTest {
-    @Test fun hardSignalsDecideImmediately(){
-        assertEquals("vehicle bluetooth link gone",LinkHealth().judge(true,false,0,0,900))
-        assertEquals("control reader stopped",LinkHealth().judge(false,true,0,0,900))
+    private fun judge(h:LinkHealth,reader:Boolean?=true,bt:Boolean=true,expected:Boolean=true,
+                      silent:Long=2_000,video:Long=37,frames:Long=900)=
+        h.judge(reader,bt,expected,silent,video,frames)
+
+    @Test fun vehicleIsGoneOnlyWhenBothBtAndCarplayAreDown(){
+        assertEquals("vehicle gone: bluetooth and carplay link lost",
+            judge(LinkHealth(),reader=true,bt=false,silent=21_000))
+        assertEquals("vehicle gone: bluetooth and carplay link lost",
+            judge(LinkHealth(),reader=false,bt=false,silent=0))
     }
-    @Test fun softSignalNeedsFiveConsecutiveSeconds(){
+    @Test fun lostBluetoothAloneIsNotAVerdict(){
+        assertNull("carplay still alive, bluetooth handoff is expected to drop it",
+            judge(LinkHealth(),reader=true,bt=false,silent=1_500))
+    }
+    @Test fun handedOffBluetoothIsIgnoredEntirely(){
+        assertNull(judge(LinkHealth(),reader=true,bt=false,expected=false,silent=1_500))
+    }
+    @Test fun carplaySilenceAloneStaysRetryable(){
         val health=LinkHealth()
-        repeat(4){assertNull(health.judge(true,true,20_500,30,900))}
-        assertEquals("control silent 20500ms (5s)",health.judge(true,true,20_500,30,900))
+        repeat(4){assertNull(judge(health,silent=20_500))}
+        assertEquals("control silent 20500ms (5s)",judge(health,silent=20_500))
+    }
+    @Test fun readerStopDecidesAtOnce(){
+        assertEquals("control reader stopped",judge(LinkHealth(),reader=false,bt=true,silent=0))
     }
     @Test fun oneQuietTickClearsTheCount(){
         val health=LinkHealth()
-        repeat(4){health.judge(true,true,20_500,30,900)}
-        assertNull(health.judge(true,true,2_000,37,900))
-        repeat(4){assertNull(health.judge(true,true,20_500,30,900))}
+        repeat(4){judge(health,silent=20_500)}
+        assertNull(judge(health,silent=2_000))
+        repeat(4){assertNull(judge(health,silent=20_500))}
     }
     @Test fun softSignalsWaitForTheFirstFrame(){
-        assertNull(LinkHealth().judge(true,true,60_000,60_000,0))
+        assertNull(judge(LinkHealth(),silent=60_000,video=60_000,frames=0))
     }
 }
