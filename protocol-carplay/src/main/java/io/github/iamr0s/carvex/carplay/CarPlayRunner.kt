@@ -53,7 +53,7 @@ class CarPlayRunner(
     private fun fail(t:Throwable){
         val wifiLost=t is java.io.IOException&&(
             t.message?.startsWith("Wi-Fi lost")==true||t.message?.startsWith("Reused Wi-Fi lease lost")==true)
-        val gone=wifiLost&&options.keepVehicleBluetooth&&handsFree?.linkPresent==false
+        val gone=wifiLost&&options.leaveVehicleDisconnect&&options.keepVehicleBluetooth&&handsFree?.linkPresent==false
         host.failure(if(gone)TransportException(TransportErrorCategory.VEHICLE_GONE,
             "vehicle gone: "+(t.message?:"wifi lost")) else t)
     }

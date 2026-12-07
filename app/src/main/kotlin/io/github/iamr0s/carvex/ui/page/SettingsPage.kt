@@ -176,6 +176,11 @@ fun SettingsPage(
                 }
                 Text(stringResource(R.string.keep_vehicle_bluetooth_detail), style = MaterialTheme.typography.bodySmall,
                     color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                SwitchRow(stringResource(R.string.leave_vehicle_disconnect), options.leaveVehicleDisconnect) { on ->
+                    BridgeStore.configure(BridgeStore.options.value.copy(leaveVehicleDisconnect = on))
+                }
+                Text(stringResource(R.string.leave_vehicle_disconnect_detail), style = MaterialTheme.typography.bodySmall,
+                    color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
             }
             SwitchRow(stringResource(R.string.experimental_auth), s.experimentalAuth, vm::updateExperimentalAuth)
             Text(

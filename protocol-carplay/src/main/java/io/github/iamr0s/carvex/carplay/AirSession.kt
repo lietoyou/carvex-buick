@@ -807,9 +807,10 @@ class AirSession(private val context:Context,private val path:NetworkPath,privat
                         wifi=wifiPresent,
                         bluetooth=handsetLink()||!options.keepVehicleBluetooth,
                         carplay=videoFrames>0L&&client?.readerRunning!=false&&ctrlMs<=LinkHealth.CONTROL_SILENT_MS)
-                    val reason=linkHealth.judge(client?.readerRunning,handsetLink(),
+                    // 功能可关闭：关掉之后这条链路健康判定完全不参与，回到原有行为。
+                    val reason=if(options.leaveVehicleDisconnect)linkHealth.judge(client?.readerRunning,handsetLink(),
                         options.keepVehicleBluetooth,ctrlMs,videoMs,videoFrames,
-                        wifiPresent=wifiPresent,wifiExpected=sessionOnWifi,healthy=presence.allHealthy)
+                        wifiPresent=wifiPresent,wifiExpected=sessionOnWifi,healthy=presence.allHealthy) else null
                     if(reason!=null){
                         linkLostReported=true
                         // 车机本体消失（蓝牙没了）是终态：不再自动重连，界面显示已断开；

@@ -62,7 +62,10 @@ data class Options(val appearance:Appearance=Appearance.SYSTEM,val color:Int=DEF
                    val experiment:Boolean=false,val deviceName:String="",val bindNetwork:Boolean=true,val frontSurface:Boolean=false,
                    /** 「主动连接」：本端主动发起（关掉 = 只做被连接方，等价于原来的 listen=true）。
                     *  默认开：绝大多数用户是从本应用点一台车机去连，而不是等车机来找。 */
-                   val autoConnect:Boolean=true,val keepVehicleBluetooth:Boolean=true){
+                   val autoConnect:Boolean=true,val keepVehicleBluetooth:Boolean=true,
+                   /** 「离车断开连接」：蓝牙、车机 Wi-Fi、CarPlay 三条链路同时失效时，连 CarWith 一起断开。
+                    *  关掉之后完全回到原有行为：不判离车、不动 CarWith。 */
+                   val leaveVehicleDisconnect:Boolean=true){
     /**
      * Name presented to the CarPlay receiver.
      *
@@ -173,7 +176,8 @@ object BridgeStore {
             p.getInt("dpi",default.dpi),p.getBoolean("experiment",default.experiment),
             p.getString("deviceName",default.deviceName)?:"",p.getBoolean("bindNetwork",default.bindNetwork),p.getBoolean("frontSurface",default.frontSurface),
             p.getBoolean("autoConnect",default.autoConnect),
-            keepVehicleBluetooth=p.getBoolean("keepVehicleBluetooth",default.keepVehicleBluetooth))
+            keepVehicleBluetooth=p.getBoolean("keepVehicleBluetooth",default.keepVehicleBluetooth),
+            leaveVehicleDisconnect=p.getBoolean("leaveVehicleDisconnect",default.leaveVehicleDisconnect))
         scope.launch {
             val f=File(context.filesDir,"diagnostic.log")
             val saved=synchronized(logFileLock){
@@ -239,6 +243,7 @@ object BridgeStore {
             .putString("deviceName",name).putBoolean("bindNetwork",normalized.bindNetwork).putBoolean("frontSurface",normalized.frontSurface)
             .putBoolean("autoConnect",normalized.autoConnect)
             .putBoolean("keepVehicleBluetooth",normalized.keepVehicleBluetooth)
+            .putBoolean("leaveVehicleDisconnect",normalized.leaveVehicleDisconnect)
             .remove("pairingPin").remove("airPlaySecurity").apply()
     }
     @Synchronized fun update(id:String,transform:(SessionState)->SessionState){if(mutable.value.id==id)mutable.value=transform(mutable.value)}
