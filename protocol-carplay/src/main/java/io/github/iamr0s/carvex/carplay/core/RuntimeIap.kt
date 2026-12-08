@@ -83,7 +83,12 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     }
     private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
         (fileAuthorized()&&nowPlaying.announceArtwork(id)).also{if(it)log("Artwork item reference id=$id")}
-    },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log)
+    },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log,
+        delivered={id->
+            // 车机拿到文件后并不会主动重绘（实车多次切歌仍显示同一张）。文件已经落地，
+            // 再宣告一次编号，让它按新文件重新取图。
+            if(fileAuthorized()&&nowPlaying.announceArtwork(id))log("Artwork re-announce id=$id after transfer")
+        })
     internal fun artworkSubscription(wanted:Boolean){
         log("Artwork subscription=$wanted fileSession=${link.fileSession?.id}")
         link.fileReplies.clear()

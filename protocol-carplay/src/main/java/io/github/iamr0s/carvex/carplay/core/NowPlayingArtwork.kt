@@ -9,7 +9,9 @@ internal class NowPlayingArtwork(
     private val send:(ByteArray,(Throwable?)->Unit)->Boolean, private val log:(String)->Unit,
     private val now:()->Long=System::nanoTime,
     /** 文件编号分配器；默认走进程级游标，测试可注入自己的计数器。 */
-    private val idOf:()->Int=::nextFileId
+    private val idOf:()->Int=::nextFileId,
+    /** 文件传完后的回调：用来再宣告一次编号，逼车机重新读取已经落地的文件。 */
+    private val delivered:(Int)->Unit={}
 ) {
     private enum class Phase { OFFERED, SENDING, PAUSED, SENT }
     private class Transfer(val id:Int,val bytes:ByteArray,var deadline:Long) {
@@ -99,7 +101,8 @@ internal class NowPlayingArtwork(
             3->if(t.phase==Phase.SENDING){t.phase=Phase.PAUSED;t.deadline=deadline()}
             2,6->{log("Artwork ${if(op==2)"CANCEL" else "FAILURE"} id=$id");finish(t)}
             5->if(t.phase==Phase.OFFERED||t.phase==Phase.SENT){
-                log("Artwork SUCCESS id=$id");finish(t)
+                val id=t.id
+                log("Artwork SUCCESS id=$id");finish(t);delivered(id)
             }
         }
     }
