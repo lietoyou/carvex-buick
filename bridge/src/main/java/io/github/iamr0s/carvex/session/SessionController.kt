@@ -126,7 +126,14 @@ class SessionController(
                         TransportErrorCategory.VEHICLE_GONE)
                     val terminal=(t is IapStartupTimeout)||terminalTransport||t is PairUnsupported||t is SecurityException||t is IllegalArgumentException||t is IllegalStateException||
                         accessoryRejected||t is DigestRequired||t is VehicleWifiUnavailable
-                    if(terminal){
+                    // 已经投上画面、而车机的蓝牙链路确实没了：这就是离车，不该继续重连。
+                    // 放在终态判定之前，覆盖"iAP EOF 先到、Wi-Fi 还没报丢"的时序。
+                    val vehicleGone=options.leaveVehicleDisconnect&&BridgeStore.state.value.frames>0L&&!vehicleBluetoothPresent()
+                    if(!terminal&&vehicleGone){
+                        BridgeStore.log(id,"Vehicle gone; closing the CarWith connection")
+                        runCatching{onVehicleGone()}.onFailure{BridgeStore.log(id,"Vehicle-gone disconnect failed: "+it.javaClass.simpleName)}
+                    }
+                    if(terminal||vehicleGone){
                         BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail="在 "+it.stage.title+" 阶段失败",error=BridgeStore.redact(t.message?:t.javaClass.simpleName))}
                         // 车机断电/走远：CarPlay 与蓝牙都没了，CarWith 那条连接也没有意义了。
                         // 只在这一种终态下动手，其它失败仍按原有重试逻辑走。
@@ -150,6 +157,16 @@ class SessionController(
         return try{factory.open(context,surface,width,height,fps)}
         catch(t:kotlinx.coroutines.CancellationException){throw t}
         catch(t:Throwable){BridgeStore.log(id,"Local display unavailable: "+t.javaClass.simpleName+" "+(t.message?:""));null}
+    }
+    /** 车机那台的免提链路现在还在吗：只认目标 MAC，不看全局开关。 */
+    private fun vehicleBluetoothPresent():Boolean{
+        val target=BridgeStore.options.value.target
+        if(target.isBlank())return true
+        val manager=context.getSystemService(android.bluetooth.BluetoothManager::class.java)?:return true
+        return runCatching{
+            manager.getConnectedDevices(android.bluetooth.BluetoothProfile.HEADSET)
+                .any{it.address.equals(target,true)}
+        }.getOrDefault(true)
     }
     private fun reject(s:String){val id=BridgeStore.begin(0);BridgeStore.update(id){it.copy(stage=Stage.FAILED,detail=s,error=s)};BridgeStore.log(id,s);BridgeStore.endLog(id,"rejected",true)}
     private suspend fun attempt(id:String,o:Options,fromHost:Boolean,wifiRequest:VehicleWifiRequest?,nativeStart:Deferred<Unit>?):Unit=withContext(Dispatchers.IO) {

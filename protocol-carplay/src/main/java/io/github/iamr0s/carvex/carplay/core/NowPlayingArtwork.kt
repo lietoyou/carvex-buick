@@ -14,8 +14,6 @@ internal class NowPlayingArtwork(
     private val delivered:(Int)->Unit={}
 ) {
     private enum class Phase { OFFERED, SENDING, PAUSED, SENT }
-    /** 上传期间不宣告编号：item 帧要等文件落地后再发，车机首次绘制就是对的。 */
-    private var suppressAnnounce=false
     private class Transfer(val id:Int,val bytes:ByteArray,var deadline:Long) {
         var phase=Phase.OFFERED
         var offset=0
@@ -42,12 +40,6 @@ internal class NowPlayingArtwork(
         silent=false
         offer()
     }
-    /** 只上传、不宣告；返回本次可用的编号（0 = 没有上传条件，调用方不要等）。 */
-    @Synchronized fun uploadOnly(bytes:ByteArray?):Int{
-        suppressAnnounce=true
-        try{update(bytes);return lastAllocatedId}finally{suppressAnnounce=false}
-    }
-    @Volatile private var lastAllocatedId=0
     @Synchronized fun update(bytes:ByteArray?) {
         if(bytes!=null && (bytes.isEmpty()||bytes.size>MAX_BYTES))return
         if(bytes!=null && current?.contentEquals(bytes)==true)return
@@ -81,8 +73,7 @@ internal class NowPlayingArtwork(
         // File IDs identify transfers, not persistent album-cache entries. After an item
         // reset (or re-subscription), offer a new transfer even for identical JPEG bytes.
         val id=idOf()
-        lastAllocatedId=id
-        if(!suppressAnnounce&&!announce(id))return
+        if(!announce(id))return
         val t=Transfer(id,data,deadline())
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()

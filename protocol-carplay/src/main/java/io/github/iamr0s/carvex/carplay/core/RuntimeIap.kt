@@ -81,12 +81,12 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         log("MusicTrace frame=$frame csm=5001 queued=$queued $summary")
         queued
     }
-    /** 最近一次文件落地（SUCCESS）的编号；"先传后发"靠它拿到可宣告的编号。 */
-    private val artworkDelivered=java.util.concurrent.atomic.AtomicInteger(0)
     private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
         (fileAuthorized()&&nowPlaying.announceArtwork(id)).also{if(it)log("Artwork item reference id=$id")}
     },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log,
-        delivered={id->artworkDelivered.set(id)})
+        delivered={id->
+            if(fileAuthorized()&&nowPlaying.announceArtwork(id))log("Artwork re-announce id=$id after transfer")
+        })
     internal fun artworkSubscription(wanted:Boolean){
         log("Artwork subscription=$wanted fileSession=${link.fileSession?.id}")
         link.fileReplies.clear()
@@ -97,24 +97,11 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         if(bytes==null)nowPlaying.clearArtwork()
         artwork.update(bytes)
     }
-    internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace){
-        // 车机在曲目帧那一刻就把封面绑定，之后不再重绘（见下方旧注释）。所以先把文件传完，
-        // 再发这一帧：它第一次画就是对的，不依赖车机事后刷新。
-        if(bytes!=null){
-            val wanted=synchronized(artwork){artwork.uploadOnly(bytes)}
-            val deadline=System.currentTimeMillis()+1200
-            while(wanted>0&&artworkDelivered.get()!=wanted&&System.currentTimeMillis()<deadline)Thread.sleep(15)
-            val id=if(wanted>0&&artworkDelivered.get()==wanted)wanted else 0
-            synchronized(artwork){
-                nowPlaying.replaceItem(track,trace){
-                    if(id>0&&nowPlaying.announceArtwork(id))Unit else log("Artwork item=${trace.item} not ready in 1200ms; frame goes without art")
-                }
-            }
-        }else synchronized(artwork){
-            // 曲目帧带 0 字节不是“清空”：车机会把它当成“本曲目封面已绑定”，之后补发的图不再重绘，
-            // 屏幕停在上一首的封面上。要让这一首干净地空着，就干脆不绑——换曲目时车机自己会清。
-            nowPlaying.replaceItem(track,trace){}
-        }
+    internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace)=synchronized(artwork){
+        // 曲目帧带 0 字节不是“清空”：车机会把它当成“本曲目封面已绑定”，之后补发的图不再重绘，
+        // 屏幕停在上一首的封面上。要让这一首干净地空着，就干脆不绑——换曲目时车机自己会清。
+        // 注意：不能改成“先传后发”——车机不接受未宣告编号的文件（实测 SETUP 无 SUCCESS）。
+        nowPlaying.replaceItem(track,trace){if(bytes!=null)artwork.replaceItem(bytes)}
     }
     internal val navigation get()=identification?.navigation
     internal fun sendNavigation(subscription:NavigationGuidance.Start,id:Int,values:List<Pair<Int,ByteArray>>):Boolean =
