@@ -39,6 +39,8 @@ class CarlifeConnectService:Service() {
         delegate.log("entry","Intent extras: "+(intent?.describeExtras()?:"none"))
         val internal=intent?.getStringExtra("internal_token")==token(this)
         if(internal&&intent?.action==STOP){
+            // 用户主动停止：记住这个意图，之后车机再发起入口也不要自己连回来。
+            markManualStop(this)
             if(disconnectJob?.isActive!=true)disconnectJob=scope.launch{
                 try{sessionJob?.cancelAndJoin();controller.disconnect()}
                 catch(t:CancellationException){throw t}
@@ -55,7 +57,14 @@ class CarlifeConnectService:Service() {
             intent?.getIntExtra("usb_type", -1) ?: -1,
             intent?.getBooleanExtra("is_box", false) ?: false,
         )
-        val entry=delegate.brand.sessionEntry(internal&&intent?.action==CONNECT,hostRequest)
+        val userConnect=internal&&intent?.action==CONNECT
+        val entry=delegate.brand.sessionEntry(userConnect,hostRequest)
+        if(userConnect)clearManualStop(this)
+        if(entry!=null&&!userConnect&&manualStopped(this)){
+            delegate.log("entry","Manual stop in effect; ignoring host entry until the user connects")
+            if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId)
+            return START_NOT_STICKY
+        }
         if(entry==null){delegate.log("entry","Unsupported or invalid service entry");if(!controller.active&&sessionJob?.isActive!=true)stopSelf(startId);return START_NOT_STICKY}
         val missing=delegate.missingPermissions()
         if(missing.isNotEmpty()){delegate.log("entry","Required permission missing: "+missing.joinToString());stopSelf(startId);return START_NOT_STICKY}
@@ -133,6 +142,10 @@ class CarlifeConnectService:Service() {
     }
     companion object {
         const val CONNECT="io.github.iamr0s.carvex.CONNECT";const val STOP="io.github.iamr0s.carvex.STOP"
+        private fun prefs(c:Context)=c.getSharedPreferences("entry",Context.MODE_PRIVATE)
+        fun markManualStop(c:Context){prefs(c).edit().putBoolean("manual_stop",true).apply()}
+        fun clearManualStop(c:Context){prefs(c).edit().putBoolean("manual_stop",false).apply()}
+        fun manualStopped(c:Context):Boolean=prefs(c).getBoolean("manual_stop",false)
         @Synchronized private fun token(c:Context):String {
             val p=c.getSharedPreferences("entry",Context.MODE_PRIVATE)
             return p.getString("token",null)?:UUID.randomUUID().toString().also{p.edit().putString("token",it).apply()}
