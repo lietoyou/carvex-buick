@@ -144,7 +144,7 @@ class CarlifeConnectService:Service() {
         const val CONNECT="io.github.iamr0s.carvex.CONNECT";const val STOP="io.github.iamr0s.carvex.STOP"
         private fun prefs(c:Context)=c.getSharedPreferences("entry",Context.MODE_PRIVATE)
         /** 手动停止只在短窗口内压制自动连接：够你切设备，又不会让下次上车连不上。 */
-        private const val MANUAL_STOP_MS=5L*60*1000
+        private const val MANUAL_STOP_MS=60L*1000
         fun markManualStop(c:Context){
             prefs(c).edit().putLong("manual_stop_until",System.currentTimeMillis()+MANUAL_STOP_MS).apply()
         }
