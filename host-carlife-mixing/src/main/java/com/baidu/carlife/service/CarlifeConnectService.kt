@@ -38,6 +38,7 @@ class CarlifeConnectService:Service() {
         // 落在任何提前返回之前：被拒的请求也要留痕。
         delegate.log("entry","Intent extras: "+(intent?.describeExtras()?:"none"))
         val internal=intent?.getStringExtra("internal_token")==token(this)
+        val fromUi=intent?.getBooleanExtra("from_ui",false)==true
         if(internal&&intent?.action==STOP){
             // 用户主动停止：记住这个意图，之后车机再发起入口也不要自己连回来。
             markManualStop(this)
@@ -45,7 +46,17 @@ class CarlifeConnectService:Service() {
                 try{sessionJob?.cancelAndJoin();controller.disconnect()}
                 catch(t:CancellationException){throw t}
                 catch(t:Exception){delegate.log("entry","Local disconnect failed "+t.javaClass.simpleName+" "+(t.message?:""))}
-                finally{releaseNativeHost();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()}
+                finally{
+                    releaseNativeHost();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf()
+                    // 界面里按的停止：会话结束后把界面还给自己。CarWith 把我们拉进它的任务，
+                    // 它一收工我们会跟着被收走（表现就是"退回桌面"），所以这里另起一个我们自己的任务。
+                    if(fromUi)runCatching{
+                        packageManager.getLaunchIntentForPackage(packageName)?.let{launch->
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                            startActivity(launch)
+                        }
+                    }
+                }
             }
             return START_NOT_STICKY
         }
@@ -151,7 +162,10 @@ class CarlifeConnectService:Service() {
             return p.getString("token",null)?:UUID.randomUUID().toString().also{p.edit().putString("token",it).apply()}
         }
         fun connect(c:Context){c.startForegroundService(Intent(c,CarlifeConnectService::class.java).setAction(CONNECT).putExtra("internal_token",token(c)))}
-        fun disconnect(c:Context){c.startService(Intent(c,CarlifeConnectService::class.java).setAction(STOP).putExtra("internal_token",token(c)))}
+        fun disconnect(c:Context,fromUi:Boolean=false){
+            c.startService(Intent(c,CarlifeConnectService::class.java).setAction(STOP)
+                .putExtra("internal_token",token(c)).putExtra("from_ui",fromUi))
+        }
         @Volatile private var activeInstance:CarlifeConnectService?=null
         fun setVideoBitrate(value:Int){activeInstance?.controller?.setVideoBitrate(value)}
         /** 手动模拟触发一个 CarWith 键码（按键调节区的“模拟”按钮）。 */
