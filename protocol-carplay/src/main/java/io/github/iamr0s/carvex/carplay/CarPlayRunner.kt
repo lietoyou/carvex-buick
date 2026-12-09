@@ -53,11 +53,9 @@ class CarPlayRunner(
     private fun fail(t:Throwable){
         val wifiLost=t is java.io.IOException&&(
             t.message?.startsWith("Wi-Fi lost")==true||t.message?.startsWith("Reused Wi-Fi lease lost")==true)
-        val adapterOn=runCatching{
-            context.getSystemService(android.bluetooth.BluetoothManager::class.java)?.adapter?.isEnabled!=false
-        }.getOrDefault(true)
-        // 蓝牙被用户整体关掉时，Wi-Fi 丢失不能当成"离车"。
-        val gone=wifiLost&&adapterOn&&options.leaveVehicleDisconnect&&options.keepVehicleBluetooth&&
+        // 蓝牙没了（不管是车机断电还是用户自己关掉）+ Wi-Fi 丢失：整条链路都断，
+        // 这一点已与用户确认：手动关与无意关按同样处理。
+        val gone=wifiLost&&options.leaveVehicleDisconnect&&options.keepVehicleBluetooth&&
             handsFree?.linkPresent==false
         host.failure(if(gone)TransportException(TransportErrorCategory.VEHICLE_GONE,
             "vehicle gone: "+(t.message?:"wifi lost")) else t)

@@ -84,9 +84,8 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
     private val artwork=NowPlayingArtwork({if(fileAuthorized())link.fileRoom() else 0},{id->
         (fileAuthorized()&&nowPlaying.announceArtwork(id)).also{if(it)log("Artwork item reference id=$id")}
     },{packet,done->fileAuthorized()&&link.sendFile(packet,authorizedGeneration,done)},log,
-        delivered={id->
-            if(fileAuthorized()&&nowPlaying.announceArtwork(id))log("Artwork re-announce id=$id after transfer")
-        })
+        // 传完后再宣告一次实测无效（车机只认 item 帧那一刻的绑定），保持不额外发帧。
+        delivered={})
     internal fun artworkSubscription(wanted:Boolean){
         log("Artwork subscription=$wanted fileSession=${link.fileSession?.id}")
         link.fileReplies.clear()
