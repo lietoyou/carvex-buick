@@ -92,6 +92,6 @@ class RealDeviceTransport(private val context: Context) : DeviceTransport {
     }
 
     override suspend fun disconnect(device: Device) = withContext(Dispatchers.IO) {
-        CarlifeConnectService.disconnect(context,fromUi=true)
+        CarlifeConnectService.disconnect(context)
     }
 }
