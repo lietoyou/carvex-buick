@@ -164,6 +164,8 @@ class SessionController(
         val target=BridgeStore.options.value.target
         if(target.isBlank())return true
         val manager=context.getSystemService(android.bluetooth.BluetoothManager::class.java)?:return true
+        // 用户自己把蓝牙关了（适配器 OFF）≠ 车机走了：这种情况下不能当成离车证据。
+        if(runCatching{manager.adapter?.isEnabled!=true}.getOrDefault(true))return true
         return runCatching{
             manager.getConnectedDevices(android.bluetooth.BluetoothProfile.HEADSET)
                 .any{it.address.equals(target,true)}
