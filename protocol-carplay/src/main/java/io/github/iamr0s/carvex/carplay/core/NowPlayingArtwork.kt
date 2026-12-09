@@ -126,8 +126,10 @@ internal class NowPlayingArtwork(
     }
     companion object {
         const val MAX_BYTES=256*1024
-        private const val ID_FIRST=128
-        private const val ID_LAST=255
+        // 实验：改用小编号段（1..127）。部分车机把封面编号当小表下标，>=128 的取值可能落到同一个槽位。
+        // 0 保留不用（避免被当作"无封面"）。
+        private const val ID_FIRST=1
+        private const val ID_LAST=127
         /**
          * 游标：换一次连接不能又从头用 128，否则车机会把上一次会话缓存的文件当成新的。
          *
