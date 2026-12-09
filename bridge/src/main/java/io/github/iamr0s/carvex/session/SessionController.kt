@@ -128,7 +128,8 @@ class SessionController(
                         accessoryRejected||t is DigestRequired||t is VehicleWifiUnavailable
                     // 已经投上画面、而车机的蓝牙链路确实没了：这就是离车，不该继续重连。
                     // 放在终态判定之前，覆盖"iAP EOF 先到、Wi-Fi 还没报丢"的时序。
-                    val vehicleGone=options.leaveVehicleDisconnect&&BridgeStore.state.value.frames>0L&&!vehicleBluetoothPresent()
+                    val vehicleGone=options.leaveVehicleDisconnect&&options.keepVehicleBluetooth&&
+                        BridgeStore.state.value.frames>0L&&!vehicleBluetoothPresent()
                     if(!terminal&&vehicleGone){
                         BridgeStore.log(id,"Vehicle gone; closing the CarWith connection")
                         runCatching{onVehicleGone()}.onFailure{BridgeStore.log(id,"Vehicle-gone disconnect failed: "+it.javaClass.simpleName)}
