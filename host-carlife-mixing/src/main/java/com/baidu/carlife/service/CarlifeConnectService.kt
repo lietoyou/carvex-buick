@@ -143,9 +143,18 @@ class CarlifeConnectService:Service() {
     companion object {
         const val CONNECT="io.github.iamr0s.carvex.CONNECT";const val STOP="io.github.iamr0s.carvex.STOP"
         private fun prefs(c:Context)=c.getSharedPreferences("entry",Context.MODE_PRIVATE)
-        fun markManualStop(c:Context){prefs(c).edit().putBoolean("manual_stop",true).apply()}
-        fun clearManualStop(c:Context){prefs(c).edit().putBoolean("manual_stop",false).apply()}
-        fun manualStopped(c:Context):Boolean=prefs(c).getBoolean("manual_stop",false)
+        /** 手动停止只在短窗口内压制自动连接：够你切设备，又不会让下次上车连不上。 */
+        private const val MANUAL_STOP_MS=5L*60*1000
+        fun markManualStop(c:Context){
+            prefs(c).edit().putLong("manual_stop_until",System.currentTimeMillis()+MANUAL_STOP_MS).apply()
+        }
+        fun clearManualStop(c:Context){prefs(c).edit().remove("manual_stop_until").apply()}
+        fun manualStopped(c:Context):Boolean{
+            val until=prefs(c).getLong("manual_stop_until",0L)
+            if(until==0L)return false
+            if(System.currentTimeMillis()>=until){clearManualStop(c);return false}
+            return true
+        }
         @Synchronized private fun token(c:Context):String {
             val p=c.getSharedPreferences("entry",Context.MODE_PRIVATE)
             return p.getString("token",null)?:UUID.randomUUID().toString().also{p.edit().putString("token",it).apply()}
