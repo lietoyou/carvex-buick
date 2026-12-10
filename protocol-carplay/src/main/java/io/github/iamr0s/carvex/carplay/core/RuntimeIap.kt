@@ -97,11 +97,15 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         artwork.update(bytes)
     }
     internal fun musicItem(track:NowPlayingUpdate.Track,bytes:ByteArray?,trace:MusicFrameTrace){
-        // 车机在曲目帧那一刻就把封面绑定，之后不再重绘；而未宣告编号的文件它又拒收。
-        // 所以先宣告编号（此刻标题还是旧的）→ 把文件传完 → 再用新标题发帧：
-        // 帧到达时封面已经在车机里，第一次绘制就是对的。
+        // 实车证据：通话结束、车机重建音乐卡片之后封面就恢复了 —— 说明它只在"重新创建卡片"时
+        // 才重新取图，切歌不重绘。这里尽量复刻那一步：先解绑封面（发一帧不带封面的当前曲目），
+        // 再把文件传完，最后用新标题发带封面的帧。
         var readyId=0
         if(bytes!=null){
+            synchronized(artwork){
+                nowPlaying.clearArtwork()
+                nowPlaying.update(NowPlayingUpdate.Track())
+            }
             val id=synchronized(artwork){artwork.reserve()}
             if(id>0&&nowPlaying.announceArtwork(id)){
                 synchronized(artwork){artwork.upload(id,bytes)}
