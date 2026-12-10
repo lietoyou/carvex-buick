@@ -74,6 +74,10 @@ internal class NowPlayingArtwork(
         // reset (or re-subscription), offer a new transfer even for identical JPEG bytes.
         val id=idOf()
         if(!announce(id))return
+        start(id,data)
+    }
+    /** 已经宣告过的编号：直接传，不再发帧。 */
+    private fun start(id:Int,data:ByteArray){
         val t=Transfer(id,data,deadline())
         active=t
         val setup=ByteBuffer.allocate(12).put(id.toByte()).put(4).putLong(data.size.toLong()).putShort(2).array()
@@ -83,6 +87,28 @@ internal class NowPlayingArtwork(
             log("Artwork SETUP id=$id bytes=${data.size} jpegHash="+digest.take(6).joinToString(""){"%02x".format(it)})
         }
     }
+    /** 预留一个编号（供"先宣告、再传"用）；0 = 当前不可用。 */
+    @Synchronized fun reserve():Int{
+        if(!enabled||silent||capacity()<10)return 0
+        return idOf()
+    }
+    /** 用给定编号传文件，不额外发帧。 */
+    @Synchronized fun upload(id:Int,bytes:ByteArray?){
+        val data=bytes?:return
+        if(!enabled||silent||capacity()<10)return
+        current=data;attempted=data
+        start(id,data)
+    }
+    /** 阻塞等待指定编号落地（SUCCESS）。返回该编号表示成功，0 表示超时。期间不持锁。 */
+    fun awaitDelivery(id:Int,timeoutMs:Long):Int{
+        val deadline=System.currentTimeMillis()+timeoutMs
+        while(System.currentTimeMillis()<deadline){
+            if(deliveredId==id)return id
+            Thread.sleep(15)
+        }
+        return if(deliveredId==id)id else 0
+    }
+    @Volatile private var deliveredId=0
     @Synchronized fun tick(){
         val t=active?:return
         if(now()-t.deadline<0)return
@@ -102,7 +128,7 @@ internal class NowPlayingArtwork(
             2,6->{log("Artwork ${if(op==2)"CANCEL" else "FAILURE"} id=$id");finish(t)}
             5->if(t.phase==Phase.OFFERED||t.phase==Phase.SENT){
                 val id=t.id
-                log("Artwork SUCCESS id=$id");finish(t);delivered(id)
+                log("Artwork SUCCESS id=$id");deliveredId=id;finish(t);delivered(id)
             }
         }
     }
