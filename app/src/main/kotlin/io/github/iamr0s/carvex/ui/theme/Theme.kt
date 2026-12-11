@@ -56,15 +56,34 @@ object AppColors {
         @Composable @ReadOnlyComposable get() = LocalExtra.current
 }
 
-// Claude-style typography: serif titles, default Material sans for everything else.
-private val AppTypography = Typography().let { base ->
-    base.copy(
-        headlineMedium = base.headlineMedium.copy(
-            fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 32.sp, lineHeight = 38.sp,
-        ),
-        titleLarge = base.titleLarge.copy(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal),
-    )
-}
+// 全站统一用系统的无衬线字体：小米 HyperOS / MIUI 上它就是 MiSans，
+// 其它机型回落为各自的中文系统字体（不会出现衬线标题那种割裂感）。
+private val UiFontFamily = FontFamily.Default
+
+private fun Typography.allStyles(family: FontFamily) = copy(
+    displayLarge = displayLarge.copy(fontFamily = family),
+    displayMedium = displayMedium.copy(fontFamily = family),
+    displaySmall = displaySmall.copy(fontFamily = family),
+    headlineLarge = headlineLarge.copy(fontFamily = family),
+    headlineMedium = headlineMedium.copy(fontFamily = family),
+    headlineSmall = headlineSmall.copy(fontFamily = family),
+    titleLarge = titleLarge.copy(fontFamily = family),
+    titleMedium = titleMedium.copy(fontFamily = family),
+    titleSmall = titleSmall.copy(fontFamily = family),
+    bodyLarge = bodyLarge.copy(fontFamily = family),
+    bodyMedium = bodyMedium.copy(fontFamily = family),
+    bodySmall = bodySmall.copy(fontFamily = family),
+    labelLarge = labelLarge.copy(fontFamily = family),
+    labelMedium = labelMedium.copy(fontFamily = family),
+    labelSmall = labelSmall.copy(fontFamily = family),
+)
+
+private val AppTypography = Typography().allStyles(UiFontFamily).copy(
+    headlineMedium = Typography().headlineMedium.copy(
+        fontFamily = UiFontFamily, fontWeight = FontWeight.Normal, fontSize = 32.sp, lineHeight = 38.sp,
+    ),
+    titleLarge = Typography().titleLarge.copy(fontFamily = UiFontFamily, fontWeight = FontWeight.Normal),
+)
 
 private val AppShapes = Shapes(
     medium = RoundedCornerShape(14.dp),
