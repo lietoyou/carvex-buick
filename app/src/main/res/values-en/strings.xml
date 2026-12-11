@@ -204,4 +204,7 @@
     <string name="action_done">Done</string>
     <string name="favorite_slot_empty">Add</string>
     <string name="favorite_pick">Pick a device</string>
+    <string name="favorite_not_nearby">This device is not nearby; scanning again</string>
+    <string name="favorite_not_nearby_badge">not nearby</string>
+    <string name="action_delete">Delete</string>
 </resources>

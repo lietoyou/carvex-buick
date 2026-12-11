@@ -2,6 +2,7 @@ package io.github.iamr0s.carvex.ui.page
 
 import io.github.iamr0s.carvex.ui.component.*
 import io.github.iamr0s.carvex.ui.host.HostEntries
+import io.github.iamr0s.carvex.sessioncore.DeviceHistory
 import io.github.iamr0s.carvex.ui.model.*
 import io.github.iamr0s.carvex.ui.screen.Nav
 import io.github.iamr0s.carvex.ui.theme.AppColors
@@ -118,11 +119,16 @@ fun DevicesPage(
     val connectedId = (state.link as? Link.Connected)?.deviceId
     var devicesOpen by rememberSaveable { mutableStateOf(false) }
     val favoriteSlots by FavoriteDevices.slots.collectAsStateWithLifecycle()
-    var editingFavorites by rememberSaveable { mutableStateOf(false) }
     var pickingSlot by rememberSaveable { mutableIntStateOf(-1) }
     val hostPackage = HostEntries.host(context)
     val hostUnavailable = stringResource(R.string.host_entry_unavailable)
+    val notNearbyMessage = stringResource(R.string.favorite_not_nearby)
     val visibleDevices = state.devices.filter { it.id != connectedId }
+    val history by DeviceHistory.entries.collectAsStateWithLifecycle()
+    val slotCandidates = (visibleDevices.map { FavoriteDevices.Slot(it.name, it.address) to true } +
+        history.map { FavoriteDevices.Slot(it.name, it.address) to false })
+        .distinctBy { it.first.address.uppercase() }
+
     val cs = MaterialTheme.colorScheme
 
     val safe = LocalAppInsets.current.content.toPaddingValues()
@@ -188,49 +194,31 @@ fun DevicesPage(
         item(key = "favorites") {
             Column(
                 Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        stringResource(R.string.favorite_devices),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = cs.onSurfaceVariant,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (favoriteSlots.all { it != null }) {
-                        TextButton(onClick = { editingFavorites = !editingFavorites }) {
-                            Text(
-                                stringResource(
-                                    if (editingFavorites) R.string.action_done else R.string.action_edit,
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                            )
-                        }
-                    }
-                }
-                Row(
-                    Modifier.fillMaxWidth().padding(top = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    repeat(FavoriteDevices.COUNT) { index ->
-                        FavoriteSlotCard(
-                            slot = favoriteSlots.getOrNull(index),
-                            editing = editingFavorites,
-                            onOpen = {
-                                when {
-                                    editingFavorites -> pickingSlot = index
-                                    favoriteSlots.getOrNull(index) == null -> pickingSlot = index
-                                    else -> {
-                                        val address = favoriteSlots[index]?.address
-                                        val device = state.devices.firstOrNull { it.address.equals(address, true) }
-                                        if (device != null) nav.askMethod(device.id, false)
-                                        else vm.refresh()
-                                    }
+                Text(
+                    stringResource(R.string.favorite_devices),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
+                )
+                repeat(FavoriteDevices.COUNT) { index ->
+                    FavoriteSlotRow(
+                        slot = favoriteSlots.getOrNull(index),
+                        onOpen = {
+                            if (favoriteSlots.getOrNull(index) == null) {
+                                pickingSlot = index
+                            } else {
+                                val address = favoriteSlots[index]?.address
+                                val device = state.devices.firstOrNull { it.address.equals(address, true) }
+                                if (device != null) nav.askMethod(device.id, false)
+                                else {
+                                    vm.say(notNearbyMessage)
+                                    vm.refresh()
                                 }
-                            },
-                            onClear = { FavoriteDevices.put(index, null) },
-                            modifier = Modifier.weight(1f),
-                        )
-                    }
+                            }
+                        },
+                        onClear = { FavoriteDevices.put(index, null) },
+                    )
                 }
             }
         }
@@ -333,7 +321,7 @@ fun DevicesPage(
                         modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
                     )
                     HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
-                    if (visibleDevices.isEmpty()) {
+                    if (slotCandidates.isEmpty()) {
                         Text(
                             stringResource(R.string.devices_empty_body),
                             modifier = Modifier.padding(20.dp),
@@ -342,13 +330,10 @@ fun DevicesPage(
                         )
                     } else {
                         LazyColumn(Modifier.weight(1f, fill = false)) {
-                            items(visibleDevices, key = { "pick-${it.id}" }) { device ->
-                                CompactDeviceRow(
-                                    device = device,
-                                    busy = false,
-                                    progress = null,
-                                ) {
-                                    FavoriteDevices.put(pickingSlot, FavoriteDevices.Slot(device.name, device.address))
+                            items(slotCandidates, key = { "pick-${it.first.address}" }) { candidate ->
+                                val slot = candidate.first
+                                CompactSlotRow(slot, candidate.second) {
+                                    FavoriteDevices.put(pickingSlot, slot)
                                     pickingSlot = -1
                                 }
                             }
@@ -558,45 +543,41 @@ private fun DeviceRow(
     }
 }
 
-/** 常用设备的一个栏位：空栏位提示"添加"，编辑态右上角可以清空。 */
+/** 常用设备的一行：空行提示"添加"，已填行右侧有删除键。 */
 @Composable
-private fun FavoriteSlotCard(
+private fun FavoriteSlotRow(
     slot: FavoriteDevices.Slot?,
-    editing: Boolean,
     onOpen: () -> Unit,
     onClear: () -> Unit,
-    modifier: Modifier = Modifier,
 ) {
     val colors = MaterialTheme.colorScheme
     Surface(
         onClick = onOpen,
-        modifier = modifier.height(84.dp),
+        modifier = Modifier.fillMaxWidth(),
         shape = MaterialTheme.shapes.medium,
         color = if (slot == null) colors.surfaceContainerLowest else colors.surfaceContainerHigh,
         border = BorderStroke(1.dp, colors.outlineVariant),
         contentColor = colors.onSurface,
     ) {
-        Box(Modifier.fillMaxSize().padding(8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
             if (slot == null) {
-                Column(
-                    Modifier.align(Alignment.Center),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                ) {
-                    Icon(Icons.Default.Add, null, tint = colors.onSurfaceVariant)
-                    Text(
-                        stringResource(R.string.favorite_slot_empty),
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
+                Icon(Icons.Default.Add, null, tint = colors.onSurfaceVariant)
             } else {
-                Column(Modifier.align(Alignment.CenterStart)) {
-                    Text(
-                        slot.name.ifBlank { slot.address },
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                Icon(Icons.Default.Star, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(
+                    slot?.name?.ifBlank { slot.address } ?: stringResource(R.string.favorite_slot_empty),
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = if (slot == null) colors.onSurfaceVariant else colors.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (slot != null) {
                     Text(
                         slot.address,
                         style = MaterialTheme.typography.labelSmall,
@@ -606,16 +587,46 @@ private fun FavoriteSlotCard(
                     )
                 }
             }
-            if (editing && slot != null) {
-                IconButton(onClick = onClear, modifier = Modifier.align(Alignment.TopEnd).size(24.dp)) {
-                    Icon(Icons.Default.Close, null, tint = colors.error, modifier = Modifier.size(16.dp))
+            if (slot != null) {
+                IconButton(onClick = onClear) {
+                    Icon(Icons.Default.Close, stringResource(R.string.action_delete), tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 }
             }
         }
     }
 }
 
-/** 弹窗里的紧凑设备行：一行放下名称、地址与箭头。 */
+/** 选择设备时的一行：附近/不在附近都列出来。 */
+@Composable
+private fun CompactSlotRow(
+    slot: FavoriteDevices.Slot,
+    nearby: Boolean,
+    onPick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onPick, color = Color.Transparent) {
+        Row(
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(slot.name.ifBlank { slot.address }, style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(slot.address, style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (!nearby) {
+                Text(
+                    stringResource(R.string.favorite_not_nearby_badge),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
+        }
+    }
+}
+
+/** 设备弹窗里的紧凑行：名称 + 地址/进度 + 箭头。 */
 @Composable
 private fun CompactDeviceRow(
     device: Device,
