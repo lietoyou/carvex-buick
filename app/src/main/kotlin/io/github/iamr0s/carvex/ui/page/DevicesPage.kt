@@ -1,6 +1,5 @@
 package io.github.iamr0s.carvex.ui.page
 
-import io.github.iamr0s.carvex.sessioncore.DeviceHistory
 import io.github.iamr0s.carvex.ui.component.*
 import io.github.iamr0s.carvex.ui.host.HostEntries
 import io.github.iamr0s.carvex.ui.model.*
@@ -43,6 +42,13 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.material3.IconButton
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.LinearProgressIndicator
@@ -110,13 +116,12 @@ fun DevicesPage(
     val now = rememberNow()
     val connecting = state.link as? Link.Connecting
     val connectedId = (state.link as? Link.Connected)?.deviceId
-    val history by DeviceHistory.entries.collectAsStateWithLifecycle()
     var devicesOpen by rememberSaveable { mutableStateOf(false) }
+    val favoriteSlots by FavoriteDevices.slots.collectAsStateWithLifecycle()
+    var editingFavorites by rememberSaveable { mutableStateOf(false) }
+    var pickingSlot by rememberSaveable { mutableIntStateOf(-1) }
     val hostPackage = HostEntries.host(context)
     val hostUnavailable = stringResource(R.string.host_entry_unavailable)
-    val favorites = history.mapNotNull { entry ->
-        state.devices.firstOrNull { it.address.equals(entry.address, true) }
-    }.filter { it.id != connectedId }.distinctBy { it.address }.take(3)
     val visibleDevices = state.devices.filter { it.id != connectedId }
     val cs = MaterialTheme.colorScheme
 
@@ -180,17 +185,53 @@ fun DevicesPage(
                 RemoteEntry(enabled = state.progress.remoteSession != null, onClick = nav.openRemote)
             }
             }
-        if (favorites.isNotEmpty()) {
-            item(key = "favorites-label") {
-                Text(
-                    stringResource(R.string.favorite_devices),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onSurfaceVariant,
-                    modifier = Modifier.animateItem().padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
-                )
-            }
-            items(favorites, key = { "fav-${it.address}" }) { device ->
-                FavoriteRow(device) { nav.askMethod(device.id, false) }
+        item(key = "favorites") {
+            Column(
+                Modifier.animateItem().fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        stringResource(R.string.favorite_devices),
+                        style = MaterialTheme.typography.labelLarge,
+                        color = cs.onSurfaceVariant,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (favoriteSlots.all { it != null }) {
+                        TextButton(onClick = { editingFavorites = !editingFavorites }) {
+                            Text(
+                                stringResource(
+                                    if (editingFavorites) R.string.action_done else R.string.action_edit,
+                                ),
+                                style = MaterialTheme.typography.labelMedium,
+                            )
+                        }
+                    }
+                }
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    repeat(FavoriteDevices.COUNT) { index ->
+                        FavoriteSlotCard(
+                            slot = favoriteSlots.getOrNull(index),
+                            editing = editingFavorites,
+                            onOpen = {
+                                when {
+                                    editingFavorites -> pickingSlot = index
+                                    favoriteSlots.getOrNull(index) == null -> pickingSlot = index
+                                    else -> {
+                                        val address = favoriteSlots[index]?.address
+                                        val device = state.devices.firstOrNull { it.address.equals(address, true) }
+                                        if (device != null) nav.askMethod(device.id, false)
+                                        else vm.refresh()
+                                    }
+                                }
+                            },
+                            onClear = { FavoriteDevices.put(index, null) },
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
             }
         }
         item(key = "device-list-button") {
@@ -206,57 +247,124 @@ fun DevicesPage(
         }
     }
     if (devicesOpen) {
-        AlertDialog(
-            onDismissRequest = { devicesOpen = false },
-            title = {
+        Dialog(onDismissRequest = { devicesOpen = false }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.95f).heightIn(max = 560.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+            ) {
                 Column {
-                    Text(stringResource(R.string.device_list))
-                    Text(
-                        stringResource(
-                            R.string.devices_last_scan,
-                            agoText(state.lastScan, now),
-                            state.settings.deviceName,
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = cs.onSurfaceVariant,
-                    )
-                }
-            },
-            text = {
-                if (visibleDevices.isEmpty()) {
-                    Text(
-                        stringResource(
-                            when {
-                                missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
-                                state.scanning -> R.string.devices_scanning_body
-                                else -> R.string.devices_empty_body
-                            },
-                        ),
-                    )
-                } else {
-                    Column(Modifier.verticalScroll(rememberScrollState())) {
-                        visibleDevices.forEach { device ->
-                            DeviceRow(
-                                device = device,
-                                busy = connecting != null,
-                                progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
-                                onConnect = {
-                                    devicesOpen = false
-                                    nav.askMethod(device.id, false)
-                                },
-                                modifier = Modifier.padding(horizontal = 0.dp),
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 16.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(stringResource(R.string.device_list), style = MaterialTheme.typography.titleMedium)
+                            Text(
+                                stringResource(
+                                    R.string.devices_last_scan,
+                                    agoText(state.lastScan, now),
+                                    state.settings.deviceName,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
+                        }
+                        IconButton(onClick = vm::refresh, enabled = !state.scanning) {
+                            Icon(Icons.Default.Refresh, stringResource(R.string.refresh_devices))
+                        }
+                    }
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                    if (visibleDevices.isEmpty()) {
+                        Text(
+                            stringResource(
+                                when {
+                                    missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
+                                    state.scanning -> R.string.devices_scanning_body
+                                    else -> R.string.devices_empty_body
+                                },
+                            ),
+                            modifier = Modifier.padding(20.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(visibleDevices, key = { "dlg-${it.id}" }) { device ->
+                                CompactDeviceRow(
+                                    device = device,
+                                    busy = connecting != null,
+                                    progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
+                                    onConnect = {
+                                        devicesOpen = false
+                                        nav.askMethod(device.id, false)
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = { devicesOpen = false }) {
+                            Text(stringResource(R.string.action_cancel))
                         }
                     }
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = vm::refresh) { Text(stringResource(R.string.refresh_devices)) }
-            },
-            dismissButton = {
-                TextButton(onClick = { devicesOpen = false }) { Text(stringResource(R.string.action_cancel)) }
-            },
-        )
+            }
+        }
+    }
+    if (pickingSlot >= 0) {
+        Dialog(onDismissRequest = { pickingSlot = -1 }) {
+            Surface(
+                modifier = Modifier.fillMaxWidth(0.92f).heightIn(max = 520.dp),
+                shape = MaterialTheme.shapes.extraLarge,
+                color = cs.surfaceContainerHigh,
+                tonalElevation = 6.dp,
+            ) {
+                Column {
+                    Text(
+                        stringResource(R.string.favorite_pick),
+                        style = MaterialTheme.typography.titleMedium,
+                        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 18.dp, bottom = 8.dp),
+                    )
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                    if (visibleDevices.isEmpty()) {
+                        Text(
+                            stringResource(R.string.devices_empty_body),
+                            modifier = Modifier.padding(20.dp),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = cs.onSurfaceVariant,
+                        )
+                    } else {
+                        LazyColumn(Modifier.weight(1f, fill = false)) {
+                            items(visibleDevices, key = { "pick-${it.id}" }) { device ->
+                                CompactDeviceRow(
+                                    device = device,
+                                    busy = false,
+                                    progress = null,
+                                ) {
+                                    FavoriteDevices.put(pickingSlot, FavoriteDevices.Slot(device.name, device.address))
+                                    pickingSlot = -1
+                                }
+                            }
+                        }
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().padding(8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        TextButton(onClick = { pickingSlot = -1 }) {
+                            Text(stringResource(R.string.action_cancel))
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -450,34 +558,91 @@ private fun DeviceRow(
     }
 }
 
-/** 常用设备：来自我们自己的连接历史，点一下走"选方式 → 连接"。 */
+/** 常用设备的一个栏位：空栏位提示"添加"，编辑态右上角可以清空。 */
 @Composable
-private fun FavoriteRow(device: Device, onClick: () -> Unit) {
+private fun FavoriteSlotCard(
+    slot: FavoriteDevices.Slot?,
+    editing: Boolean,
+    onOpen: () -> Unit,
+    onClear: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
     Surface(
-        onClick = onClick,
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        onClick = onOpen,
+        modifier = modifier.height(84.dp),
         shape = MaterialTheme.shapes.medium,
-        color = colors.surfaceContainerLow,
+        color = if (slot == null) colors.surfaceContainerLowest else colors.surfaceContainerHigh,
+        border = BorderStroke(1.dp, colors.outlineVariant),
         contentColor = colors.onSurface,
     ) {
+        Box(Modifier.fillMaxSize().padding(8.dp)) {
+            if (slot == null) {
+                Column(
+                    Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Icon(Icons.Default.Add, null, tint = colors.onSurfaceVariant)
+                    Text(
+                        stringResource(R.string.favorite_slot_empty),
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            } else {
+                Column(Modifier.align(Alignment.CenterStart)) {
+                    Text(
+                        slot.name.ifBlank { slot.address },
+                        style = MaterialTheme.typography.labelLarge,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        slot.address,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+            if (editing && slot != null) {
+                IconButton(onClick = onClear, modifier = Modifier.align(Alignment.TopEnd).size(24.dp)) {
+                    Icon(Icons.Default.Close, null, tint = colors.error, modifier = Modifier.size(16.dp))
+                }
+            }
+        }
+    }
+}
+
+/** 弹窗里的紧凑设备行：一行放下名称、地址与箭头。 */
+@Composable
+private fun CompactDeviceRow(
+    device: Device,
+    busy: Boolean,
+    progress: String?,
+    onConnect: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Surface(onClick = onConnect, enabled = !busy, color = Color.Transparent) {
         Row(
-            Modifier.padding(14.dp),
+            Modifier.fillMaxWidth().padding(start = 20.dp, end = 16.dp, top = 10.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            Icon(Icons.Filled.Star, null, tint = colors.primary)
             Column(Modifier.weight(1f)) {
                 Text(
                     device.name,
-                    style = MaterialTheme.typography.titleSmall,
+                    style = MaterialTheme.typography.bodyLarge,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    device.address,
-                    style = MaterialTheme.typography.bodySmall,
+                    progress ?: device.address,
+                    style = MaterialTheme.typography.labelSmall,
                     color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
             Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)

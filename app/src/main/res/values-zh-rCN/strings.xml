@@ -154,4 +154,8 @@
     <string name="host_entry_unavailable">未找到 CarWith 设置入口</string>
     <string name="favorite_devices">常用设备</string>
     <string name="device_list">设备列表</string>
+    <string name="action_edit">编辑</string>
+    <string name="action_done">完成</string>
+    <string name="favorite_slot_empty">添加</string>
+    <string name="favorite_pick">选择设备</string>
 </resources>

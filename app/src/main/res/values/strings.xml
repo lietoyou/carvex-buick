@@ -200,4 +200,8 @@
     <string name="host_entry_unavailable">未找到 CarWith 设置入口</string>
     <string name="favorite_devices">Frequent devices</string>
     <string name="device_list">Devices</string>
+    <string name="action_edit">Edit</string>
+    <string name="action_done">Done</string>
+    <string name="favorite_slot_empty">Add</string>
+    <string name="favorite_pick">Pick a device</string>
 </resources>

@@ -20,6 +20,7 @@ class BridgeApp:Application(),MixingServiceOwner{
         BridgeStore.log("app","App start pid="+android.os.Process.myPid())
         // 连接历史要在任何界面读到它之前装好：首页第一段直接读它的 StateFlow。
         DeviceHistory.init(this)
+        io.github.iamr0s.carvex.ui.model.FavoriteDevices.init(this)
         // 组装层启动 Koin：协议栈与宿主插件都从这里取；库模块自身不依赖 Koin。
         org.koin.core.context.startKoin {
             androidContext(this@BridgeApp)
