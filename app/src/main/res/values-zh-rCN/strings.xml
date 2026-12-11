@@ -150,4 +150,8 @@
     <string name="leave_vehicle_disconnect_detail">蓝牙、车机 Wi-Fi 与 CarPlay 同时失效时，连同 CarWith 的连接一起断开。关闭后完全回到原有行为，不判断离车。</string>
     <string name="experimental_auth_supporting">使用实验连接流程，保留本次挑战签名、配对签名与加密数据校验；不代表已通过正式证书链认证。</string>
     <string name="airplay_security_automatic">安全流程由程序按内部支持配置自动选择；缺少适用配置或认证材料时会说明原因。</string>
+    <string name="host_settings">CarWith 设置</string>
+    <string name="host_developer_settings">CarWith 开发者设置</string>
+    <string name="host_entry_unavailable">未找到 CarWith 设置入口</string>
+    <string name="host_developer_unavailable">未找到 CarWith 开发者设置入口</string>
 </resources>

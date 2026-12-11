@@ -196,4 +196,8 @@
     <string name="leave_vehicle_disconnect_detail">When bluetooth, the car Wi-Fi and CarPlay all drop, close the CarWith connection too. Turning this off restores the previous behaviour exactly: nothing is judged, nothing is closed.</string>
     <string name="experimental_auth_supporting">Uses the experimental connection flow while verifying challenge signatures, pairing signatures and encrypted data. Production certificate-chain trust is not established.</string>
     <string name="airplay_security_automatic">Security is selected automatically from supported internal profiles. Missing profiles or authentication material are reported when connecting.</string>
+    <string name="host_settings">CarWith settings</string>
+    <string name="host_developer_settings">CarWith developer settings</string>
+    <string name="host_entry_unavailable">No CarWith settings entry found</string>
+    <string name="host_developer_unavailable">No CarWith developer entry found</string>
 </resources>

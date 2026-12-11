@@ -39,6 +39,13 @@
          targetSdk>=33 时默认开启，但这里写明是**有意的**：
          关掉它 PredictiveBackHandler 不会有任何回调，而且不会有任何报错 ——
          属于"静默失效"那一类，写清楚免得以后被误删。 -->
+    <!-- 设备页要能查询宿主的设置/开发者设置入口（Android 11+ 需要声明可见性）。 -->
+    <queries>
+        <package android:name="com.miui.carlink" />
+        <package android:name="com.oplus.ocar" />
+        <package android:name="com.vivo.car.networking" />
+        <package android:name="com.samsung.android.carlink" />
+    </queries>
     <application
         android:name="io.github.iamr0s.carvex.BridgeApp"
         android:allowBackup="false"

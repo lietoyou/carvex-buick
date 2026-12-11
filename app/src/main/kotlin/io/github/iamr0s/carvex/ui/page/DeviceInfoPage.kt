@@ -1,10 +1,12 @@
 package io.github.iamr0s.carvex.ui.page
 
 import io.github.iamr0s.carvex.ui.component.*
+import io.github.iamr0s.carvex.ui.host.HostEntries
 import io.github.iamr0s.carvex.ui.model.*
 import io.github.iamr0s.carvex.ui.screen.Nav
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -153,6 +155,33 @@ fun DeviceInfoPage(
                 enabled = connected != null,
                 modifier = Modifier.weight(1f),
             ) { Text(stringResource(R.string.action_change_method)) }
+        }
+        val hostContext = LocalContext.current
+        val hostUnavailable = stringResource(R.string.host_entry_unavailable)
+        val hostDeveloperUnavailable = stringResource(R.string.host_developer_unavailable)
+        val hostPackage = HostEntries.host(hostContext)
+        Row(
+            Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            FilledTonalButton(
+                onClick = {
+                    val intent = hostPackage?.let { HostEntries.settings(hostContext, it) }
+                    if (intent == null) vm.say(hostUnavailable)
+                    else runCatching { hostContext.startActivity(intent) }.onFailure { vm.say(hostUnavailable) }
+                },
+                enabled = hostPackage != null,
+                modifier = Modifier.weight(1f),
+            ) { Text(stringResource(R.string.host_settings)) }
+            FilledTonalButton(
+                onClick = {
+                    val intent = hostPackage?.let { HostEntries.developer(hostContext, it) }
+                    if (intent == null) vm.say(hostDeveloperUnavailable)
+                    else runCatching { hostContext.startActivity(intent) }.onFailure { vm.say(hostDeveloperUnavailable) }
+                },
+                enabled = hostPackage != null,
+                modifier = Modifier.weight(1f),
+            ) { Text(stringResource(R.string.host_developer_settings)) }
         }
         OutlinedButton(
             onClick = vm::disconnect,
