@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <!-- 分享日志时把文件写进 cache/logs，再通过 FileProvider 交给别的应用。 -->
+    <cache-path name="logs" path="logs/" />
+</paths>

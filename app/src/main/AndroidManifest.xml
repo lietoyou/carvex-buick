@@ -78,6 +78,16 @@
             android:excludeFromRecents="true"
             android:exported="true"
             android:theme="@style/PermissionTheme" />
+        <!-- 诊断日志的分享入口：cache/logs 下的 txt 通过它交给别的应用。 -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.logs"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/log_paths" />
+        </provider>
         <!-- Shizuku 通过这个 provider 把 binder 交给我们；少了它 checkSelfPermission 永远未授权。 -->
         <provider
             android:name="rikka.shizuku.ShizukuProvider"

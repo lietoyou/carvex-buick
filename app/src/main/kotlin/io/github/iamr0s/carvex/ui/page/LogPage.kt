@@ -1,5 +1,7 @@
 package io.github.iamr0s.carvex.ui.page
 
+import android.content.Intent
+
 import io.github.iamr0s.carvex.ui.component.*
 import io.github.iamr0s.carvex.ui.model.*
 import io.github.iamr0s.carvex.sessioncore.BridgeStore
@@ -30,9 +32,11 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.FileDownload
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material3.AlertDialog
+import androidx.core.content.FileProvider
 import androidx.compose.material3.Tab
 import androidx.compose.material3.PrimaryTabRow
 import androidx.compose.material3.FilledTonalIconButton
@@ -85,6 +89,7 @@ fun LogPage(
     val scope = rememberCoroutineScope()
     val exportedMessage = stringResource(R.string.log_exported)
     val exportFailedMessage = stringResource(R.string.log_export_failed)
+    val shareTitle = stringResource(R.string.action_share)
     val deleteFailedMessage = stringResource(R.string.diag_delete_failed)
     val copiedMessage = stringResource(R.string.log_copied)
     val x = AppColors.extra
@@ -124,6 +129,35 @@ fun LogPage(
     fun save(key: String?) {
         exportKey = key
         export.launch(if (key != null) "projection-$key.txt" else "device-log.txt")
+    }
+    // Share: write the same text into cache/logs and hand it to the system chooser, so the log can
+    // go straight into a chat app without hunting through the file manager.
+    fun share(key: String?) {
+        scope.launch {
+            try {
+                val file = withContext(Dispatchers.IO) {
+                    val dir = java.io.File(context.cacheDir, "logs").apply { mkdirs() }
+                    java.io.File(dir, if (key != null) "projection-$key.txt" else "device-log.txt").also { out ->
+                        out.outputStream().use { stream ->
+                            if (key != null) journal.export(key, stream)
+                            else stream.write(vm.logText().toByteArray(Charsets.UTF_8))
+                        }
+                    }
+                }
+                val uri = FileProvider.getUriForFile(context, context.packageName + ".logs", file)
+                val send = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    putExtra(Intent.EXTRA_SUBJECT, file.name)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(send, shareTitle))
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                vm.say(exportFailedMessage)
+            }
+        }
     }
     deleteKey?.let { key ->
         AlertDialog(onDismissRequest = { deleteKey = null },
@@ -166,6 +200,12 @@ fun LogPage(
                 }
                 Spacer(Modifier.width(8.dp))
             }
+            IconButton(onClick = { share(active ?: history.firstOrNull()?.key?.takeIf { historyTab }) }) {
+                Icon(
+                    Icons.Default.Share,
+                    contentDescription = stringResource(R.string.action_share),
+                )
+            }
             IconButton(onClick = { save(active ?: history.firstOrNull()?.key?.takeIf { historyTab }) }) {
                 Icon(
                     Icons.Default.FileDownload,
@@ -194,6 +234,7 @@ fun LogPage(
                             Text("$status · ${entry.sessionId} · ${android.text.format.Formatter.formatFileSize(context,entry.bytes)}",
                                 style=MaterialTheme.typography.bodySmall)
                         }
+                        IconButton(onClick={share(entry.key)}) { Icon(Icons.Default.Share,stringResource(R.string.action_share)) }
                         IconButton(onClick={save(entry.key)}) { Icon(Icons.Default.FileDownload,stringResource(R.string.action_export)) }
                         IconButton(onClick={deleteKey=entry.key}) { Icon(Icons.Default.DeleteOutline,stringResource(R.string.diag_delete)) }
                     }
