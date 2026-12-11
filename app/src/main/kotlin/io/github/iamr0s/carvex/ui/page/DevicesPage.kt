@@ -1,6 +1,8 @@
 package io.github.iamr0s.carvex.ui.page
 
+import io.github.iamr0s.carvex.sessioncore.DeviceHistory
 import io.github.iamr0s.carvex.ui.component.*
+import io.github.iamr0s.carvex.ui.host.HostEntries
 import io.github.iamr0s.carvex.ui.model.*
 import io.github.iamr0s.carvex.ui.screen.Nav
 import io.github.iamr0s.carvex.ui.theme.AppColors
@@ -13,6 +15,8 @@ import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
@@ -25,9 +29,17 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -93,6 +105,14 @@ fun DevicesPage(
     val now = rememberNow()
     val connecting = state.link as? Link.Connecting
     val connectedId = (state.link as? Link.Connected)?.deviceId
+    val history by DeviceHistory.entries.collectAsStateWithLifecycle()
+    var nearbyExpanded by rememberSaveable { mutableStateOf(true) }
+    val hostPackage = HostEntries.host(context)
+    val hostUnavailable = stringResource(R.string.host_entry_unavailable)
+    val hostDeveloperUnavailable = stringResource(R.string.host_developer_unavailable)
+    val favorites = history.mapNotNull { entry ->
+        state.devices.firstOrNull { it.address.equals(entry.address, true) }
+    }.filter { it.id != connectedId }.distinctBy { it.address }.take(3)
     val visibleDevices = state.devices.filter { it.id != connectedId }
     val cs = MaterialTheme.colorScheme
 
@@ -134,17 +154,56 @@ fun DevicesPage(
                 modifier = Modifier.animateItem().padding(horizontal = 20.dp, vertical = 6.dp),
             )
         }
+        if (hostPackage != null) {
+            item(key = "host-entries") {
+                Row(
+                    Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    FilledTonalButton(
+                        onClick = {
+                            val intent = HostEntries.settings(context, hostPackage)
+                            if (intent == null) vm.say(hostUnavailable)
+                            else runCatching { context.startActivity(intent) }.onFailure { vm.say(hostUnavailable) }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(R.string.host_settings)) }
+                    FilledTonalButton(
+                        onClick = {
+                            val intent = HostEntries.developer(context, hostPackage)
+                            if (intent == null) vm.say(hostDeveloperUnavailable)
+                            else runCatching { context.startActivity(intent) }.onFailure { vm.say(hostDeveloperUnavailable) }
+                        },
+                        modifier = Modifier.weight(1f),
+                    ) { Text(stringResource(R.string.host_developer_settings)) }
+                }
+            }
+        }
         if (BuildConfig.FLAVOR == "xiaomi") {
             item(key = "projection-remote") {
                 RemoteEntry(enabled = state.progress.remoteSession != null, onClick = nav.openRemote)
             }
             item(key = "encoding-info") { EncodingInfoPanel() }
         }
+        if (favorites.isNotEmpty()) {
+            item(key = "favorites-label") {
+                Text(
+                    stringResource(R.string.favorite_devices),
+                    style = MaterialTheme.typography.labelLarge,
+                    color = cs.onSurfaceVariant,
+                    modifier = Modifier.animateItem().padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
+                )
+            }
+            items(favorites, key = { "fav-${it.address}" }) { device ->
+                FavoriteRow(device) { nav.askMethod(device.id, false) }
+            }
+        }
         item(key = "nearby-label") {
             Row(
                 Modifier
                     .fillMaxWidth()
                     .animateItem()
+                    .clickable { nearbyExpanded = !nearbyExpanded }
                     .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -163,9 +222,15 @@ fun DevicesPage(
                     modifier = Modifier.weight(1f).padding(start = 8.dp),
                 )
                 RefreshButton(scanning = state.scanning, onClick = vm::refresh)
+                Icon(
+                    if (nearbyExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = cs.onSurfaceVariant,
+                )
             }
         }
-        if (visibleDevices.isEmpty()) {
+        // 折叠只藏列表，标题行（含刷新与数量）保留。
+        if (nearbyExpanded && visibleDevices.isEmpty()) {
             val placeholderKey = when {
                 missingPermissions.isNotEmpty() -> "placeholder-permissions"
                 state.scanning -> "placeholder-scanning"
@@ -191,7 +256,7 @@ fun DevicesPage(
                 )
             }
         }
-        items(visibleDevices, key = { "device-${it.id}" }) { device ->
+        if (nearbyExpanded) items(visibleDevices, key = { "device-${it.id}" }) { device ->
             DeviceRow(
                 device = device,
                 busy = connecting != null,
@@ -389,6 +454,41 @@ private fun DeviceRow(
                     color = cs.onSurfaceVariant,
                 )
             }
+        }
+    }
+}
+
+/** 常用设备：来自我们自己的连接历史，点一下走"选方式 → 连接"。 */
+@Composable
+private fun FavoriteRow(device: Device, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = colors.surfaceContainerLow,
+        contentColor = colors.onSurface,
+    ) {
+        Row(
+            Modifier.padding(14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Icon(Icons.Filled.Star, null, tint = colors.primary)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    device.name,
+                    style = MaterialTheme.typography.titleSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    device.address,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null, tint = colors.onSurfaceVariant)
         }
     }
 }

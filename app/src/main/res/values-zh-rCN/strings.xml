@@ -154,4 +154,5 @@
     <string name="host_developer_settings">CarWith 开发者设置</string>
     <string name="host_entry_unavailable">未找到 CarWith 设置入口</string>
     <string name="host_developer_unavailable">未找到 CarWith 开发者设置入口</string>
+    <string name="favorite_devices">常用设备</string>
 </resources>

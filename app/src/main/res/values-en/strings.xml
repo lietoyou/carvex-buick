@@ -200,4 +200,5 @@
     <string name="host_developer_settings">CarWith developer settings</string>
     <string name="host_entry_unavailable">No CarWith settings entry found</string>
     <string name="host_developer_unavailable">No CarWith developer entry found</string>
+    <string name="favorite_devices">Frequent devices</string>
 </resources>
