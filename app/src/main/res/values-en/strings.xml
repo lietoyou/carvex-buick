@@ -207,4 +207,5 @@
     <string name="favorite_not_nearby">This device is not nearby; scanning again</string>
     <string name="favorite_not_nearby_badge">not nearby</string>
     <string name="action_delete">Delete</string>
+    <string name="device_list_all">View all devices</string>
 </resources>

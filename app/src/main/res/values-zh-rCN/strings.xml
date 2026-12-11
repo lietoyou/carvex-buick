@@ -161,4 +161,5 @@
     <string name="favorite_not_nearby">该设备当前不在附近，正在重新扫描</string>
     <string name="favorite_not_nearby_badge">不在附近</string>
     <string name="action_delete">删除</string>
+    <string name="device_list_all">查看所有设备</string>
 </resources>

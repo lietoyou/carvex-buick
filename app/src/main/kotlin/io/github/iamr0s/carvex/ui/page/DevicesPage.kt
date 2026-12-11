@@ -47,6 +47,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.material3.IconButton
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Box
@@ -227,7 +228,7 @@ fun DevicesPage(
                 onClick = { devicesOpen = true },
                 modifier = Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Text(stringResource(R.string.device_list))
+                Text(stringResource(R.string.device_list_all))
                 if (visibleDevices.isNotEmpty()) {
                     Text("  " + visibleDevices.size + "", style = MaterialTheme.typography.labelMedium)
                 }
@@ -589,7 +590,7 @@ private fun FavoriteSlotRow(
             }
             if (slot != null) {
                 IconButton(onClick = onClear) {
-                    Icon(Icons.Default.Close, stringResource(R.string.action_delete), tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.DeleteOutline, stringResource(R.string.action_delete), tint = colors.onSurfaceVariant, modifier = Modifier.size(20.dp))
                 }
             }
         }
