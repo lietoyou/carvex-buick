@@ -197,9 +197,7 @@
     <string name="experimental_auth_supporting">Uses the experimental connection flow while verifying challenge signatures, pairing signatures and encrypted data. Production certificate-chain trust is not established.</string>
     <string name="airplay_security_automatic">Security is selected automatically from supported internal profiles. Missing profiles or authentication material are reported when connecting.</string>
     <string name="host_settings">CarWith settings</string>
-    <string name="host_developer_settings">CarWith developer settings</string>
     <string name="host_entry_unavailable">No CarWith settings entry found</string>
-    <string name="host_developer_unavailable">No CarWith developer entry found</string>
     <string name="favorite_devices">Frequent devices</string>
     <string name="device_list">Devices</string>
 </resources>

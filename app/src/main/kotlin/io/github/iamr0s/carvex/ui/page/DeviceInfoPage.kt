@@ -154,6 +154,9 @@ fun DeviceInfoPage(
                 modifier = Modifier.weight(1f),
             ) { Text(stringResource(R.string.action_change_method)) }
         }
+        SectionLabel(stringResource(R.string.enc_info_title))
+        Panel { EncodingDetailsContent() }
+
         OutlinedButton(
             onClick = vm::disconnect,
             enabled = connected != null,

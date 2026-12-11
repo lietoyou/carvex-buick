@@ -29,6 +29,10 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.Button
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.AlertDialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.mutableStateOf
@@ -107,6 +111,7 @@ fun DevicesPage(
     val connecting = state.link as? Link.Connecting
     val connectedId = (state.link as? Link.Connected)?.deviceId
     val history by DeviceHistory.entries.collectAsStateWithLifecycle()
+    var devicesOpen by rememberSaveable { mutableStateOf(false) }
     val hostPackage = HostEntries.host(context)
     val hostUnavailable = stringResource(R.string.host_entry_unavailable)
     val favorites = history.mapNotNull { entry ->
@@ -162,9 +167,6 @@ fun DevicesPage(
                     FilledTonalButton(
                         onClick = {
                             val intent = HostEntries.settings(context, hostPackage)
-                            // 宿主设置必须进它自己的任务：我们是被 CarWith 拉进它的任务跑的，
-                            // 宿主页面若在同一条任务栈里收尾，会把我们一起带走（表现就是退回桌面）。
-                            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             if (intent == null) vm.say(hostUnavailable)
                             else runCatching { context.startActivity(intent) }.onFailure { vm.say(hostUnavailable) }
                         },
@@ -177,8 +179,7 @@ fun DevicesPage(
             item(key = "projection-remote") {
                 RemoteEntry(enabled = state.progress.remoteSession != null, onClick = nav.openRemote)
             }
-            item(key = "encoding-info") { EncodingInfoPanel() }
-        }
+            }
         if (favorites.isNotEmpty()) {
             item(key = "favorites-label") {
                 Text(
@@ -192,67 +193,70 @@ fun DevicesPage(
                 FavoriteRow(device) { nav.askMethod(device.id, false) }
             }
         }
-        item(key = "device-panel") {
-            Surface(
-                modifier = Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
-                shape = MaterialTheme.shapes.large,
-                color = cs.surfaceContainer,
+        item(key = "device-list-button") {
+            FilledTonalButton(
+                onClick = { devicesOpen = true },
+                modifier = Modifier.animateItem().fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
-                Column(Modifier.padding(vertical = 8.dp)) {
-                    Row(
-                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                stringResource(R.string.device_list),
-                                style = MaterialTheme.typography.titleMedium,
-                            )
-                            Text(
-                                stringResource(
-                                    R.string.devices_last_scan,
-                                    agoText(state.lastScan, now),
-                                    state.settings.deviceName,
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = cs.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        RefreshButton(scanning = state.scanning, onClick = vm::refresh)
-                    }
-                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
-                    if (visibleDevices.isEmpty()) {
-                        DevicePlaceholder(
-                            title = stringResource(
-                                when {
-                                    missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_title
-                                    state.scanning -> R.string.devices_scanning
-                                    else -> R.string.devices_empty_title
-                                },
-                            ),
-                            body = stringResource(
-                                when {
-                                    missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
-                                    state.scanning -> R.string.devices_scanning_body
-                                    else -> R.string.devices_empty_body
-                                },
-                            ),
-                        )
-                    } else {
+                Text(stringResource(R.string.device_list))
+                if (visibleDevices.isNotEmpty()) {
+                    Text("  " + visibleDevices.size + "", style = MaterialTheme.typography.labelMedium)
+                }
+            }
+        }
+    }
+    if (devicesOpen) {
+        AlertDialog(
+            onDismissRequest = { devicesOpen = false },
+            title = {
+                Column {
+                    Text(stringResource(R.string.device_list))
+                    Text(
+                        stringResource(
+                            R.string.devices_last_scan,
+                            agoText(state.lastScan, now),
+                            state.settings.deviceName,
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = cs.onSurfaceVariant,
+                    )
+                }
+            },
+            text = {
+                if (visibleDevices.isEmpty()) {
+                    Text(
+                        stringResource(
+                            when {
+                                missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
+                                state.scanning -> R.string.devices_scanning_body
+                                else -> R.string.devices_empty_body
+                            },
+                        ),
+                    )
+                } else {
+                    Column(Modifier.verticalScroll(rememberScrollState())) {
                         visibleDevices.forEach { device ->
                             DeviceRow(
                                 device = device,
                                 busy = connecting != null,
                                 progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
-                                onConnect = { nav.askMethod(device.id, false) },
+                                onConnect = {
+                                    devicesOpen = false
+                                    nav.askMethod(device.id, false)
+                                },
+                                modifier = Modifier.padding(horizontal = 0.dp),
                             )
                         }
                     }
                 }
-            }
-        }
+            },
+            confirmButton = {
+                TextButton(onClick = vm::refresh) { Text(stringResource(R.string.refresh_devices)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { devicesOpen = false }) { Text(stringResource(R.string.action_cancel)) }
+            },
+        )
     }
 }
 

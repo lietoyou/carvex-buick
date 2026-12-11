@@ -51,6 +51,27 @@ internal fun EncodingInfoPanel() {
     }
 }
 
+/** 编码信息的正文，供详情页直接嵌入；外壳（Panel/折叠）由调用方决定。 */
+@Composable
+internal fun EncodingDetailsContent() {
+    val state by BridgeStore.state.collectAsStateWithLifecycle()
+    val placeholder = state.stage.encodingPlaceholder()
+    Column(
+        Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        if (placeholder == null) {
+            CanvasAndVideo(state)
+            Heading(stringResource(R.string.enc_audio))
+            AudioDetails(state.audioEncoding)
+            ReceiverDetails(state.receiverInfo, state.id)
+            ReceiverNightModeLine(state.receiverNightMode)
+        } else {
+            Detail(stringResource(placeholder))
+        }
+    }
+}
+
 @Composable
 private fun CanvasAndVideo(state:SessionState) {
     Heading(stringResource(R.string.enc_canvases))
