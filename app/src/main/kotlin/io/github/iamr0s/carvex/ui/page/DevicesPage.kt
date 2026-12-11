@@ -162,6 +162,9 @@ fun DevicesPage(
                     FilledTonalButton(
                         onClick = {
                             val intent = HostEntries.settings(context, hostPackage)
+                            // 宿主设置必须进它自己的任务：我们是被 CarWith 拉进它的任务跑的，
+                            // 宿主页面若在同一条任务栈里收尾，会把我们一起带走（表现就是退回桌面）。
+                            intent?.addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                             if (intent == null) vm.say(hostUnavailable)
                             else runCatching { context.startActivity(intent) }.onFailure { vm.say(hostUnavailable) }
                         },
