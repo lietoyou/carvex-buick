@@ -147,6 +147,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
             return
         }
         val device = current.device(deviceId) ?: return
+        BridgeStore.log("ui","Connect requested device=${device.name} method=${method.name}")
         selected = ConnectionIntent(deviceId, method)
         _state.update { it.copy(
             link = Link.Connecting(deviceId, method),
@@ -204,6 +205,7 @@ class DeviceViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun disconnect() {
+        BridgeStore.log("ui","User pressed disconnect")
         val link = _state.value.link
         val deviceId = when (link) {
             is Link.Connected -> link.deviceId

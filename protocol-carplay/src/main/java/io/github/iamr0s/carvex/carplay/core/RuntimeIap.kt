@@ -102,10 +102,6 @@ class RuntimeIap(private val emit:(ByteArray)->Boolean,private val log:(String)-
         // 再把文件传完，最后用新标题发带封面的帧。
         var readyId=0
         if(bytes!=null){
-            synchronized(artwork){
-                nowPlaying.clearArtwork()
-                nowPlaying.update(NowPlayingUpdate.Track())
-            }
             val id=synchronized(artwork){artwork.reserve()}
             if(id>0&&nowPlaying.announceArtwork(id)){
                 synchronized(artwork){artwork.upload(id,bytes)}

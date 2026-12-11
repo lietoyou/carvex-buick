@@ -17,6 +17,7 @@ class BridgeApp:Application(),MixingServiceOwner{
     override fun onCreate(){
         super.onCreate()
         BridgeStore.init(this)
+        BridgeStore.log("app","App start pid="+android.os.Process.myPid())
         // 连接历史要在任何界面读到它之前装好：首页第一段直接读它的 StateFlow。
         DeviceHistory.init(this)
         // 组装层启动 Koin：协议栈与宿主插件都从这里取；库模块自身不依赖 Koin。

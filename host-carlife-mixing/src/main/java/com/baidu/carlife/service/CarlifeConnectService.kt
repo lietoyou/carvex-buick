@@ -36,7 +36,7 @@ class CarlifeConnectService:Service() {
     }
     override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int {
         // 落在任何提前返回之前：被拒的请求也要留痕。
-        delegate.log("entry","Intent extras: "+(intent?.describeExtras()?:"none"))
+        delegate.log("entry","Intent action=${intent?.action} extras="+(intent?.describeExtras()?:"none"))
         val internal=intent?.getStringExtra("internal_token")==token(this)
         if(internal&&intent?.action==STOP){
             // 用户主动停止：记住这个意图，之后车机再发起入口也不要自己连回来。
