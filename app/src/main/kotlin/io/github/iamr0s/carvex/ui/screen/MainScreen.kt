@@ -34,6 +34,11 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.Alignment
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
@@ -199,22 +204,23 @@ fun MainScreen(vm: DeviceViewModel) {
                     NavigationBar(
                         windowInsets = appInsets.safeDrawing.onlySides(WindowInsetsSides.Bottom),
                     ) {
-                        NavigationBarItem(
+                        NavTab(
                             selected = dest.tab == Dest.Devices,
                             onClick = { dest = Dest.Devices },
-                            icon = { Icon(Icons.Default.Devices, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_devices)) },
+                            icon = Icons.Default.Devices,
+                            label = stringResource(R.string.nav_devices),
                         )
-                        NavigationBarItem(
+                        NavTab(
                             selected = dest.tab == Dest.Settings,
                             onClick = { dest = Dest.Settings },
-                            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_settings)) },
+                            icon = Icons.Default.Settings,
+                            label = stringResource(R.string.nav_settings),
                         )
-                        NavigationBarItem(
-                            selected = dest.tab == Dest.Logs, onClick = { dest = Dest.Logs },
-                            icon = { Icon(Icons.Default.Assessment, contentDescription = null) },
-                            label = { Text(stringResource(R.string.nav_diagnostics)) },
+                        NavTab(
+                            selected = dest.tab == Dest.Logs,
+                            onClick = { dest = Dest.Logs },
+                            icon = Icons.Default.Assessment,
+                            label = stringResource(R.string.nav_diagnostics),
                         )
                     }
                 }
@@ -374,3 +380,33 @@ private fun Page(d: Dest, state: UiState, vm: DeviceViewModel, nav: Nav, active:
     }
 }
 
+/** 三个页签用同一套度量：图标框 24dp、文案固定 16dp 单行居中，避免字高中线不齐。 */
+@Composable
+private fun RowScope.NavTab(
+    selected: Boolean,
+    onClick: () -> Unit,
+    icon: ImageVector,
+    label: String,
+) {
+    NavigationBarItem(
+        selected = selected,
+        onClick = onClick,
+        alwaysShowLabel = true,
+        icon = {
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                Icon(icon, contentDescription = null, modifier = Modifier.size(24.dp))
+            }
+        },
+        label = {
+            Box(Modifier.height(16.dp), contentAlignment = Alignment.Center) {
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelMedium,
+                    maxLines = 1,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
+                )
+            }
+        },
+    )
+}
