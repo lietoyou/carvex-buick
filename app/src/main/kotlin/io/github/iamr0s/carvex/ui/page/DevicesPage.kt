@@ -138,7 +138,8 @@ fun DevicesPage(
         modifier.fillMaxSize(),
         contentPadding = PaddingValues(
             start = safe.calculateLeftPadding(direction),
-            top = safe.calculateTopPadding() + 12.dp,
+            // 与设置/诊断两页对齐：ScreenTitle 自己已有 12dp 上边距，这里再叠加就会低一截。
+            top = safe.calculateTopPadding(),
             end = safe.calculateRightPadding(direction),
             bottom = safe.calculateBottomPadding() + 16.dp,
         ),
