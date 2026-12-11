@@ -37,6 +37,7 @@ import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Star
@@ -106,10 +107,8 @@ fun DevicesPage(
     val connecting = state.link as? Link.Connecting
     val connectedId = (state.link as? Link.Connected)?.deviceId
     val history by DeviceHistory.entries.collectAsStateWithLifecycle()
-    var nearbyExpanded by rememberSaveable { mutableStateOf(true) }
     val hostPackage = HostEntries.host(context)
     val hostUnavailable = stringResource(R.string.host_entry_unavailable)
-    val hostDeveloperUnavailable = stringResource(R.string.host_developer_unavailable)
     val favorites = history.mapNotNull { entry ->
         state.devices.firstOrNull { it.address.equals(entry.address, true) }
     }.filter { it.id != connectedId }.distinctBy { it.address }.take(3)
@@ -168,14 +167,6 @@ fun DevicesPage(
                         },
                         modifier = Modifier.weight(1f),
                     ) { Text(stringResource(R.string.host_settings)) }
-                    FilledTonalButton(
-                        onClick = {
-                            val intent = HostEntries.developer(context, hostPackage)
-                            if (intent == null) vm.say(hostDeveloperUnavailable)
-                            else runCatching { context.startActivity(intent) }.onFailure { vm.say(hostDeveloperUnavailable) }
-                        },
-                        modifier = Modifier.weight(1f),
-                    ) { Text(stringResource(R.string.host_developer_settings)) }
                 }
             }
         }
@@ -198,72 +189,66 @@ fun DevicesPage(
                 FavoriteRow(device) { nav.askMethod(device.id, false) }
             }
         }
-        item(key = "nearby-label") {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .animateItem()
-                    .clickable { nearbyExpanded = !nearbyExpanded }
-                    .padding(start = 20.dp, end = 16.dp, top = 18.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
+        item(key = "device-panel") {
+            Surface(
+                modifier = Modifier.animateItem().fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+                shape = MaterialTheme.shapes.large,
+                color = cs.surfaceContainer,
             ) {
-                Text(
-                    stringResource(R.string.nearby_devices),
-                    style = MaterialTheme.typography.labelLarge,
-                    color = cs.onSurfaceVariant,
-                )
-                Text(
-                    stringResource(R.string.devices_last_scan, agoText(state.lastScan, now), state.settings.deviceName),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = cs.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    textAlign = TextAlign.End,
-                    modifier = Modifier.weight(1f).padding(start = 8.dp),
-                )
-                RefreshButton(scanning = state.scanning, onClick = vm::refresh)
-                Icon(
-                    if (nearbyExpanded) Icons.Default.ExpandMore else Icons.Default.ChevronRight,
-                    contentDescription = null,
-                    tint = cs.onSurfaceVariant,
-                )
+                Column(Modifier.padding(vertical = 8.dp)) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 12.dp, end = 4.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                stringResource(R.string.device_list),
+                                style = MaterialTheme.typography.titleMedium,
+                            )
+                            Text(
+                                stringResource(
+                                    R.string.devices_last_scan,
+                                    agoText(state.lastScan, now),
+                                    state.settings.deviceName,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = cs.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                        RefreshButton(scanning = state.scanning, onClick = vm::refresh)
+                    }
+                    HorizontalDivider(color = cs.outlineVariant.copy(alpha = 0.6f))
+                    if (visibleDevices.isEmpty()) {
+                        DevicePlaceholder(
+                            title = stringResource(
+                                when {
+                                    missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_title
+                                    state.scanning -> R.string.devices_scanning
+                                    else -> R.string.devices_empty_title
+                                },
+                            ),
+                            body = stringResource(
+                                when {
+                                    missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
+                                    state.scanning -> R.string.devices_scanning_body
+                                    else -> R.string.devices_empty_body
+                                },
+                            ),
+                        )
+                    } else {
+                        visibleDevices.forEach { device ->
+                            DeviceRow(
+                                device = device,
+                                busy = connecting != null,
+                                progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
+                                onConnect = { nav.askMethod(device.id, false) },
+                            )
+                        }
+                    }
+                }
             }
-        }
-        // 折叠只藏列表，标题行（含刷新与数量）保留。
-        if (nearbyExpanded && visibleDevices.isEmpty()) {
-            val placeholderKey = when {
-                missingPermissions.isNotEmpty() -> "placeholder-permissions"
-                state.scanning -> "placeholder-scanning"
-                else -> "placeholder-empty"
-            }
-            item(key = placeholderKey) {
-                DevicePlaceholder(
-                    modifier = Modifier.animateItem(),
-                    title = stringResource(
-                        when {
-                            missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_title
-                            state.scanning -> R.string.devices_scanning
-                            else -> R.string.devices_empty_title
-                        },
-                    ),
-                    body = stringResource(
-                        when {
-                            missingPermissions.isNotEmpty() -> R.string.devices_missing_permission_body
-                            state.scanning -> R.string.devices_scanning_body
-                            else -> R.string.devices_empty_body
-                        },
-                    ),
-                )
-            }
-        }
-        if (nearbyExpanded) items(visibleDevices, key = { "device-${it.id}" }) { device ->
-            DeviceRow(
-                device = device,
-                busy = connecting != null,
-                progress = state.progress.detail.takeIf { connecting?.deviceId == device.id },
-                onConnect = { nav.askMethod(device.id, false) },
-                modifier = Modifier.animateItem(),
-            )
         }
     }
 }
